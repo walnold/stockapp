@@ -1,5 +1,11 @@
 {% extends "base.html" %}{% block content %}
 <h1>Day variance – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
+<div class="note"><b>On shift {{ (shift_from.strftime('%d %b') ~ ' – ') if shift_from != sel.day else '' }}{{ sel.day.strftime('%d %b') }}</b>{{ ' (the days since the previous count)' if shift_from != sel.day else '' }}:
+  {% set on = crew[crew.status.isin(['scheduled','worked'])] if crew|length else crew %}
+  {% if on|length %}{% for x in on.to_dict('records') %}<a href="{{ url_for('shift_detail', shid=x.id) }}">{{ x.name }}</a> ({{ x.date[8:] }}/{{ x.date[5:7] }} {{ x.actual_start if x.actual_start and x.actual_start==x.actual_start else x.start_time }}–{{ x.actual_end if x.actual_end and x.actual_end==x.actual_end else x.end_time }}{{ ', ' ~ x.duty if x.duty }}){{ '; ' if not loop.last }}{% endfor %}
+  {% else %}nobody on the rota{% endif %}
+  {% set off = crew[crew.status=='absent'] if crew|length else crew %}{% if off|length %} · absent: {% for x in off.to_dict('records') %}{{ x.name }} ({{ x.date[8:] }}/{{ x.date[5:7] }}){{ ', ' if not loop.last }}{% endfor %}{% endif %}
+  · <a href="{{ url_for('shifts', tab='variance') }}">variance by shift</a></div>
 {% if empty %}<div class="note">No data for this bar and month yet.</div>{% else %}
 <form method="get" class="row card">
   <label class="inline"><input type="radio" name="view" value="mtd" {% if view=='mtd' %}checked{% endif %}> Month to date (opening → this day)</label>

@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% block content %}
+{% macro v(x) %}{{ '' if x is none or x != x else x }}{% endmacro %}
+<h1>Shift {{ x.id }} – {{ name }}</h1>
+<div class="card">
+  <div class="grid g4">
+    <div><span class="muted">Outlet</span><br><b>{{ outlet }}</b></div>
+    <div><span class="muted">Trading day</span><br><b>{{ x.date }}</b></div>
+    <div><span class="muted">Planned</span><br><b>{{ x.start_time }}–{{ x.end_time }}</b>{% if x.actual_start %} · worked <b>{{ x.actual_start }}–{{ x.actual_end }}</b>{% endif %}</div>
+    <div><span class="muted">Status</span><br><b>{{ x.status }}</b> ({{ hours|round(1) }} h counted)</div>
+    <div><span class="muted">Duty</span><br>{{ v(x.duty) }}</div>
+    <div><span class="muted">Allocated</span><br>{{ x.created }} by {{ x.created_by }}</div>
+    <div style="grid-column:span 2"><span class="muted">Note / reason</span><br>{{ v(x.note) }} {{ v(x.reason) }}</div>
+  </div>
+  {% if rep %}<div class="note">Reallocated to <b>{{ rep }}</b> – <a href="{{ url_for('shift_detail', shid=x.replaced_by_id|int) }}">shift {{ x.replaced_by_id|int }}</a>.</div>{% endif %}
+  {% if orig %}<div class="note">Covering for <b>{{ orig }}</b> – <a href="{{ url_for('shift_detail', shid=x.replaces_id|int) }}">shift {{ x.replaces_id|int }}</a>.</div>{% endif %}
+</div>
+
+{% if admin and x.status in ('scheduled', 'worked') %}
+<div class="grid g2" style="margin-top:12px">
+<form method="post" action="{{ url_for('shifts') }}" class="card form"><input type="hidden" name="action" value="absent"><input type="hidden" name="shift_id" value="{{ x.id }}">
+  <input type="hidden" name="back" value="{{ url_for('shift_detail', shid=x.id) }}">
+  <h3>{{ name }} cannot make it</h3>
+  <label>Reason (kept in the log) <input name="reason" required placeholder="sick, emergency, no-show…"></label>
+  <label>Reallocate to <select name="replacement_id"><option value="">– nobody (leave the shift uncovered) –</option>{% for p in staff.itertuples() %}{% if p.id != x.staff_id %}<option value="{{ p.id }}">{{ p.name }}{% if p.department %} – {{ p.department }}{% endif %}</option>{% endif %}{% endfor %}</select></label>
+  <div class="grid g2"><label>Replacement from <input name="start" placeholder="{{ x.start_time }}"></label><label>to <input name="end" placeholder="{{ x.end_time }}"></label></div>
+  <button class="primary">Mark absent{{ ' and reallocate' }}</button>
+</form>
+<form method="post" action="{{ url_for('shifts') }}" class="card form"><input type="hidden" name="action" value="attendance"><input type="hidden" name="shift_id" value="{{ x.id }}">
+  <input type="hidden" name="back" value="{{ url_for('shift_detail', shid=x.id) }}">
+  <h3>Record attendance</h3>
+  <div class="grid g2"><label>Clocked in <input name="actual_start" value="{{ v(x.actual_start) or x.start_time }}" required></label><label>Clocked out <input name="actual_end" value="{{ v(x.actual_end) or x.end_time }}" required></label></div>
+  <label>Note <input name="reason" placeholder="e.g. stayed late for stock count"></label>
+  <button>Save attendance</button>
+</form>
+<form method="post" action="{{ url_for('shifts') }}" class="card form"><input type="hidden" name="action" value="edit"><input type="hidden" name="shift_id" value="{{ x.id }}">
+  <input type="hidden" name="back" value="{{ url_for('shift_detail', shid=x.id) }}">
+  <h3>Change the shift</h3>
+  <div class="grid g2">
+    <label>Person <select name="staff_id">{% for p in staff.itertuples() %}<option value="{{ p.id }}" {% if p.id==x.staff_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label>Outlet <select name="bar_key">{% for o in outs.itertuples() %}<option value="{{ o.bar_key }}" {% if o.bar_key==x.bar_key %}selected{% endif %}>{{ o.name }}</option>{% endfor %}</select></label>
+    <label>Trading day <input type="date" name="date" value="{{ x.date }}"></label>
+    <label>Duty <input name="duty" value="{{ v(x.duty) }}"></label>
+    <label>Start <input name="start" value="{{ x.start_time }}"></label><label>End <input name="end" value="{{ x.end_time }}"></label>
+  </div>
+  <label>Note <input name="note" value="{{ v(x.note) }}"></label>
+  <label>Reason for the change (required) <input name="reason" required></label>
+  <button>Save the change</button>
+</form>
+<form method="post" action="{{ url_for('shifts') }}" class="card form"><input type="hidden" name="action" value="cancel"><input type="hidden" name="shift_id" value="{{ x.id }}">
+  <input type="hidden" name="back" value="{{ url_for('shift_detail', shid=x.id) }}">
+  <h3>Cancel the shift</h3>
+  <p class="muted">For a shift that is no longer needed (not for someone who did not come – use "cannot make it").</p>
+  <label>Reason (required) <input name="reason" required></label>
+  <button class="danger" onclick="return confirm('Cancel this shift?')">Cancel shift</button>
+</form>
+</div>
+{% endif %}
+
+<h2>History of this shift</h2>
+{{ tbl(lg, wide=['What','Before','After'], empty='No changes.') }}
+<p><a href="{{ url_for('shifts', tab='rota', week=x.date) }}">Back to the rota</a></p>
+{% endblock %}

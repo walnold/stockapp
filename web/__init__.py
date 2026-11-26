@@ -75,9 +75,9 @@ def create_app():
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
     if os.environ.get("STOCK_URL_PREFIX", "").strip("/ "):
         app.wsgi_app = PrefixMiddleware(app.wsgi_app, os.environ["STOCK_URL_PREFIX"])
-    from . import core, views_auth, views_upload, views_reports, views_admin, views_items, views_scans
+    from . import core, views_auth, views_upload, views_reports, views_admin, views_items, views_scans, views_shifts
     app.teardown_appcontext(core.close_store)
-    for mod in (views_auth, views_upload, views_reports, views_admin, views_items, views_scans):
+    for mod in (views_auth, views_upload, views_reports, views_admin, views_items, views_scans, views_shifts):
         mod.register(app)
     views_reports.register_issues(app)
     views_items.register_import(app)
@@ -99,7 +99,7 @@ def create_app():
             if can(me["role"], "upload"):
                 pages.append(("upload", "Upload"))
             pages += [("scans", "Count scans"), ("unit", "Unit summary"), ("summary", "Summary"), ("dayvar", "Day variance"),
-                      ("article", "Article history"), ("notes", "Notes"), ("trend", "Trend"), ("issues", "Issues"), ("checks", "Data checks"),
+                      ("article", "Article history"), ("notes", "Notes"), ("trend", "Trend"), ("issues", "Issues"), ("checks", "Data checks"), ("shifts", "Shifts"),
                       ("items", "Items & recipes")]
             if me["role"] == "admin":
                 pages += [("audit", "Audit log"), ("users", "Users"), ("bars", "Restaurants & bars")]

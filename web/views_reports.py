@@ -227,7 +227,10 @@ def register(app):
                 if big:
                     dd = dd[dd.var_day_btl.abs() >= 1]
                 dd = dd.sort_values("var_day_btl")
-        return render_template("dayvar.html", page_title="Day variance", dd=dd, view=view, big=big, asof=asof, empty=t.empty)
+        from .views_shifts import on_shift
+        shift_from, crew = on_shift(store(), sel, res)
+        return render_template("dayvar.html", page_title="Day variance", dd=dd, view=view, big=big, asof=asof, empty=t.empty,
+                               shift_from=shift_from, crew=crew)
 
     # ------------------------------------------------------------------ article history
     @app.route("/article")

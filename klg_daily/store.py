@@ -50,6 +50,8 @@ class Store:
             self.con.add_column("uploads", "username TEXT")
             self.con.add_column("notes", "edited TEXT")
         self.org = Org(self.con, migrate=first)
+        from .shifts import Shifts
+        self.shifts = Shifts(self.con, self.org, migrate=first)
         if first:
             self.con.add_column("pos_mtd", "basis TEXT DEFAULT 'MTD'")   # older databases: every report so far was month to date
             self.con.executescript(SCANS_SCHEMA)

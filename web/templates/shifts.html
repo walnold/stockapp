@@ -1,0 +1,115 @@
+{% extends "base.html" %}{% block content %}
+<h1>Shifts – {{ rname }}</h1>
+<p class="muted">Who works where and when. {% if admin %}You allocate the shifts of this unit; every change is kept in the change log with its reason.{% else %}The unit's admin allocates the shifts. You see the outlets assigned to you.{% endif %}</p>
+<div class="tabs">{% for k, l in tabs %}<a href="{{ url_for('shifts', tab=k) }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}</div>
+{% macro status(x) %}<span class="pill {{ {'worked':'ok','absent':'bad','cancelled':'bad','scheduled':''}.get(x.status,'') }}">{{ x.status }}</span>{% endmacro %}
+
+{% if tab=='rota' %}
+<form method="get" class="row card"><input type="hidden" name="tab" value="rota">
+  <a class="btn" href="{{ url_for('shifts', tab='rota', week=prev, dep=dep) }}">‹ previous week</a>
+  <label>Week of <input type="date" name="week" value="{{ wk }}"></label>
+  <label>Department <select name="dep"><option value="">All</option>{% for d in deps.itertuples() %}<option value="{{ d.id }}" {% if dep==d.id|string %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></label>
+  <button>Show</button>
+  <a class="btn" href="{{ url_for('shifts', tab='rota', week=nxt, dep=dep) }}">next week ›</a>
+  {% if admin %}<a class="btn primary" href="{{ url_for('shifts', tab='allocate') }}">Allocate shifts</a>{% endif %}
+</form>
+{% if not people %}<div class="note">No shifts in this week{% if admin %} – <a href="{{ url_for('shifts', tab='allocate') }}">allocate some</a>{% endif %}.</div>{% else %}
+<div class="twrap"><table class="data"><thead><tr><th>Person</th>{% for d in days %}<th>{{ d.strftime('%a %d %b') }}</th>{% endfor %}<th>Hours</th></tr></thead><tbody>
+{% for p in people %}<tr><td>{{ p[1] }}</td>
+  {% for d in days %}<td>{% for x in grid[p].get(d|string, []) %}<div style="margin-bottom:3px"><a href="{{ url_for('shift_detail', shid=x.id) }}">{{ x.start_time }}–{{ x.end_time }}</a> {{ x.outlet }}
+    {% if x.status!='scheduled' %}{{ status(x) }}{% endif %}{% if x.replaces_id and x.replaces_id==x.replaces_id %} <span class="pill wait">cover</span>{% endif %}</div>{% endfor %}</td>{% endfor %}
+  <td class="num">{{ hrs.get(p[1], 0) }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+<h2>On {{ sel.day.strftime('%a %d %b %Y') }}</h2>
+{% if today|length %}<div class="twrap"><table class="data"><thead><tr><th>Outlet</th><th>Department</th><th>Person</th><th>Duty</th><th>Planned</th><th>Worked</th><th>Status</th><th>Note / reason</th><th></th></tr></thead><tbody>
+{% for x in today.to_dict('records') %}<tr><td>{{ x.outlet }}</td><td>{{ x.department or '' }}</td><td>{{ x.name }}</td><td>{{ x.duty or '' }}</td><td>{{ x.start_time }}–{{ x.end_time }}</td>
+  <td>{{ (x.actual_start ~ '–' ~ x.actual_end) if x.actual_start and x.actual_start==x.actual_start else '' }}</td><td>{{ status(x) }}</td>
+  <td>{{ (x.reason if x.reason and x.reason==x.reason else '') }} {{ (x.note if x.note and x.note==x.note else '') }}</td><td><a href="{{ url_for('shift_detail', shid=x.id) }}">{{ 'open / change' if admin else 'open' }}</a></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">Nobody on the rota this day.</p>{% endif %}
+
+{% elif tab=='allocate' %}
+<form method="post" class="card form"><input type="hidden" name="action" value="allocate"><input type="hidden" name="tab" value="allocate">
+  <input type="hidden" name="back" value="{{ url_for('shifts', tab='rota') }}">
+  <h3>Allocate shifts</h3>
+  <div class="grid g4">
+    <label>Outlet <select name="bar_key" required>{% for o in outs.itertuples() %}<option value="{{ o.bar_key }}" {% if o.bar_key==pre_out %}selected{% endif %}>{{ o.name }}{% if o.department %} ({{ o.department }}){% endif %}</option>{% endfor %}</select></label>
+    <label>Shift <select id="stype"><option value="">– times below –</option>{% for t in types.itertuples() %}<option data-a="{{ t.start_time }}" data-b="{{ t.end_time }}">{{ t.name }} {{ t.start_time }}–{{ t.end_time }}</option>{% endfor %}</select></label>
+    <label>Start <input name="start" id="sa" placeholder="07:00" required></label>
+    <label>End <input name="end" id="sb" placeholder="15:00" required title="An end before the start runs past midnight; the shift stays on the trading day it started"></label>
+    <label>First day <input type="date" name="date_from" value="{{ pre_date }}" required></label>
+    <label>Last day (for several days) <input type="date" name="date_to"></label>
+    <label style="grid-column:span 2">On <span>{% for i, d in [(0,'Mon'),(1,'Tue'),(2,'Wed'),(3,'Thu'),(4,'Fri'),(5,'Sat'),(6,'Sun')] %}<label class="inline"><input type="checkbox" name="weekdays" value="{{ i }}" checked> {{ d }}</label> {% endfor %}</span></label>
+    <label>Duty (blank = the person's usual) <input name="duty" placeholder="Bartender, Cashier, Chef…"></label>
+    <label style="grid-column:span 3">Note <input name="note"></label>
+  </div>
+  <h3>Who</h3>
+  {% if not active_staff|length %}<div class="note warn">No staff yet – add them under <a href="{{ url_for('shifts', tab='staff') }}">Staff</a>.</div>{% endif %}
+  {% for dname, grp in active_staff.fillna({'department':'No department'}).groupby('department') %}
+    <p><b>{{ dname }}</b><br>{% for p in grp.itertuples() %}<label class="inline" style="margin-right:12px"><input type="checkbox" name="staff_ids" value="{{ p.id }}"> {{ p.name }}{% if p.duty %} <span class="muted">({{ p.duty }})</span>{% endif %}</label>{% endfor %}</p>
+  {% endfor %}
+  <button class="primary">Allocate</button> <span class="muted">One shift per person and day. A person already on shift at an overlapping time is refused.</span>
+</form>
+<script>(function(){var s=document.getElementById('stype');s.addEventListener('change',function(){var o=s.options[s.selectedIndex];if(o.dataset.a){document.getElementById('sa').value=o.dataset.a;document.getElementById('sb').value=o.dataset.b;}});})();</script>
+
+{% elif tab=='staff' %}
+{% if admin %}
+{% set f = cur or {} %}
+<form method="post" class="card form" style="margin-bottom:14px"><input type="hidden" name="action" value="staff"><input type="hidden" name="tab" value="staff">
+  <input type="hidden" name="sid" value="{{ f.get('id','') }}">
+  <h3>{{ 'Change ' ~ f.get('name') if cur else 'Add a person' }}</h3>
+  <div class="grid g4">
+    <label>First name <input name="first_name" value="{{ f.get('first_name') or '' }}" required></label>
+    <label>Second name <input name="second_name" value="{{ f.get('second_name') or '' }}"></label>
+    <label>Payroll number <input name="payroll_no" value="{{ f.get('payroll_no') or '' }}"></label>
+    <label>Usual duty <input name="duty" value="{{ f.get('duty') or '' }}" placeholder="Bartender, Chef, Steward…"></label>
+    <label>Department <select name="department_id"><option value="">–</option>{% for d in deps.itertuples() %}<option value="{{ d.id }}" {% if f.get('department_id')==d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></label>
+    <label>Phone <input name="phone" value="{{ f.get('phone') or '' }}"></label>
+    <label>App user (optional) <select name="username"><option value="">–</option>{% for u in users %}<option {% if f.get('username')==u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+    <label>Status <select name="active"><option value="1">Active</option><option value="0" {% if cur and not f.get('active') %}selected{% endif %}>Left / inactive</option></select></label>
+  </div>
+  <button class="primary">{{ 'Save' if cur else 'Add' }}</button>{% if cur %} <a href="{{ url_for('shifts', tab='staff') }}">Add someone else instead</a>{% endif %}
+</form>
+{% endif %}
+<h2>Staff ({{ staff|length }})</h2>
+<div class="twrap"><table class="data"><thead><tr><th>Name</th><th>Payroll</th><th>Department</th><th>Duty</th><th>Phone</th><th>App user</th><th>Status</th><th></th></tr></thead><tbody>
+{% for p in staff.to_dict('records') %}<tr><td>{{ p.name }}</td><td>{{ p.payroll_no or '' }}</td><td>{{ p.department or '' }}</td><td>{{ p.duty or '' }}</td><td>{{ p.phone or '' }}</td><td>{{ p.username or '' }}</td>
+  <td>{{ 'active' if p.active else 'inactive' }}</td><td>{% if admin %}<a href="{{ url_for('shifts', tab='staff', sid=p.id) }}">change</a>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+
+{% elif tab=='setup' %}
+<div class="grid g2">
+<div class="card">
+  <h3>Departments and their outlets</h3>
+  <div class="twrap"><table class="data"><thead><tr><th>Outlet</th><th>Type</th><th>Department</th></tr></thead><tbody>
+  {% for o in outs.itertuples() %}<tr><td>{{ o.name }}</td><td>{{ o.kind }}</td><td><form method="post" class="inline row"><input type="hidden" name="action" value="outlet_department"><input type="hidden" name="tab" value="setup"><input type="hidden" name="bar_key" value="{{ o.bar_key }}">
+    <select name="department_id" onchange="this.form.submit()"><option value="">–</option>{% for d in deps.itertuples() %}<option value="{{ d.id }}" {% if o.department_id==d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></form></td></tr>{% endfor %}
+  </tbody></table></div>
+  <form method="post" class="row" style="margin-top:8px"><input type="hidden" name="action" value="department"><input type="hidden" name="tab" value="setup"><label>New department <input name="name" required placeholder="e.g. Service, Pastry"></label><button>Add</button></form>
+</div>
+<div class="card">
+  <h3>Shift times</h3>
+  <p class="muted">Quick choices when allocating. A shift can always be given other times.</p>
+  <table class="data"><tbody>{% for t in types.itertuples() %}<tr><td>{{ t.name }}</td><td>{{ t.start_time }}–{{ t.end_time }}</td><td><form method="post" class="inline"><input type="hidden" name="action" value="shift_type_remove"><input type="hidden" name="tab" value="setup"><input type="hidden" name="id" value="{{ t.id }}"><button>remove</button></form></td></tr>{% endfor %}</tbody></table>
+  <form method="post" class="row" style="margin-top:8px"><input type="hidden" name="action" value="shift_type"><input type="hidden" name="tab" value="setup">
+    <input name="name" placeholder="Name" required size="10"><input name="start" placeholder="07:00" required size="5"><input name="end" placeholder="15:00" required size="5"><button>Add</button></form>
+</div>
+</div>
+
+{% elif tab=='log' %}
+<form method="get" class="row card"><input type="hidden" name="tab" value="log"><label>Changes since <input type="date" name="since" value="{{ since }}"></label><button>Show</button>
+  <a class="btn" href="{{ url_for('shifts', tab='log', since=since, download=1) }}">Download (CSV, with before / after)</a></form>
+<p class="muted">Every allocation, change, absence, reallocation, cancellation and attendance record, with who did it, when and why. Nothing is deleted.</p>
+{{ tbl(lg, filter=True, height=640, wide=['What'], empty='No changes in this period.') }}
+
+{% elif tab=='variance' %}
+<p class="muted">{{ start.strftime('%d %b') }} – {{ sel.day.strftime('%d %b %Y') }}. Each counted day's variance (KES at selling price, as on the Unit summary) covers the days since the outlet's
+  previous count, and is shared among the people on shift at that outlet on those days by hours worked (recorded clock-in / clock-out when there is one, otherwise the planned times).
+  People marked absent carry nothing – whoever covered for them does. This points to who to talk to; it is not proof of who caused a loss. Negative = shortage.</p>
+<h2>By person</h2>
+{{ tbl(pp, fmt={'Net share (KES)':'kes','Shortages share (KES)':'kes','Overs share (KES)':'kes','Net per hour (KES)':'kes'}, signed=['Net share (KES)','Net per hour (KES)'], filter=True, empty='No shifts on the rota for the counted days yet.') }}
+<h2>By count</h2>
+<p class="muted">"NOBODY ON THE ROTA" – the variance of that count cannot be linked to anyone: allocate the shifts for those days.</p>
+{{ tbl(pc, fmt={'Day variance (KES)':'kes'}, signed=['Day variance (KES)'], wide=['On shift'], filter=True, empty='No counted days this month yet.') }}
+{% endif %}
+{% endblock %}

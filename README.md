@@ -8,7 +8,7 @@ Settings and keys live in **.env** (copy `.env.example`; every setting is explai
 MariaDB / MySQL, otherwise SQLite `data/stock.db`), e-mail for password reset links (`MAIL_*`), `ANTHROPIC_API_KEY`,
 `CLOUDINARY_URL`, `STOCK_HOST`, `STOCK_PORT`. `python manage.py check` shows what works.
 
-Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Items & recipes (incl. food recipes, menu costing, recipe PDF import) · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
+Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Shifts · Items & recipes (incl. food recipes, menu costing, recipe PDF import) · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
 
 The examples below use a restaurant with code `ABC` and the bars *Main Bar* and *Pool Bar* (bar keys `ABC-Main Bar`,
 `ABC-Pool Bar`), and the user `jsmith`. Use your own codes, bar keys and user names – `python manage.py user list` shows them.
@@ -285,6 +285,30 @@ New columns in `masters.xlsx` (added by the app the first time they are used; fi
 *ArticleMaster* – Unit Cost, Prep Loss %, Cooking Loss %. *Recipes* – Prep Loss %, Cooking Loss %, Note (the *Cocktail* column
 holds any menu item). New sheet *Menu* – Menu Item, Type, Category, Selling Price, Portions, Makes (batch qty), Makes (unit), Active, Source, Note.
 In the loss columns, 60, 60% and 0.6 all mean 60 %.
+
+## Shifts – who was on duty when a variance happened
+
+The **Shifts** page records who worked at which outlet, on which trading day and at what times.
+
+* **Departments.** Each unit has departments (Bar and Kitchen to start with; add others such as Service). Every outlet belongs to one
+  department: Kitchen outlets to Kitchen, the others to Bar, which can be changed under *Departments & shift times*.
+* **Staff.** The people who work the shifts: name, payroll number, department and usual duty. They do not need an app login (one can be linked).
+* **Allocating.** Only the **unit's admin** (and the main admin) allocates shifts: outlet, start and end time, one day or a range of
+  days and weekdays, and the people. A shift that runs past midnight stays on the trading day it started. A person already on
+  shift at an overlapping time is refused. Controllers and viewers see the rota of their own outlets only.
+* **Changes are logged.** Changing a shift (person, outlet, day, times, duty), cancelling it or marking someone absent needs a
+  reason. The old and new values, who changed them and when are kept in the **Change log** (downloadable as CSV) and in the audit
+  log. Nothing is deleted.
+* **Someone cannot make it.** Open the shift → *cannot make it*: give the reason and choose the replacement. The shift is marked
+  **absent** and a new shift is allocated to the replacement (same outlet and times unless changed). The two are linked both ways,
+  so the rota shows who covered for whom.
+* **Attendance.** Clock-in and clock-out times can be recorded on a shift. Those hours are then used instead of the planned times.
+
+**Linking variances to the people on shift.** *Day variance* shows who was on shift at the outlet for the days the variance covers.
+*Shifts → Variance by shift* takes each counted day's variance in KES (at selling price, as on the Unit summary), which covers the
+days since the outlet's previous count, and shares it among the people on shift at that outlet on those days, by hours. Staff marked
+absent carry nothing; their replacement does. Counts with nobody on the rota are listed so the shifts can be filled in.
+The figures show who to follow up with. They do not prove who caused a loss.
 
 ## Maintaining the master data – `data/masters.xlsx`
 

@@ -1,3 +1,18 @@
+UPDATE 26 Nov 2026 (b) – shift management
+  - New "Shifts" page: departments (Bar, Kitchen …) per unit, staff list, weekly rota, allocation by the unit's admin
+    (one day or a range, several people at once, overlapping shifts refused, shifts past midnight stay on their
+    trading day), attendance (clock-in / clock-out).
+  - Every change to a shift needs a reason and is kept in the shift change log (before / after, who, when) and in
+    the audit log; nothing is deleted. Someone who cannot make it is marked absent and the shift is reallocated to a
+    replacement – both shifts are linked.
+  - Day variance shows who was on shift for the days it covers; "Variance by shift" shares each counted day's
+    variance (KES) among the people on shift by hours, per person and per count.
+  - Database: new tables departments, staff, shift_types, shifts, shift_log and the column bars.department_id –
+    created by themselves at the first start (SQLite and MariaDB / MySQL).
+  Files: klg_daily\shifts.py (new), klg_daily\store.py; web\views_shifts.py (new), web\__init__.py, views_reports.py;
+         web\templates\shifts.html, shift.html (new), dayvar.html; README.md
+  Install: unzip over the app folder (no new packages).
+
 UPDATE 26 Nov 2026 – food, menus per unit, losses, processed articles, recipes from PDF
   - Each unit can have its own menu, recipes, prices and costs: Items & recipes -> "Give <unit> its own master data"
     (admins) copies masters.xlsx to masters_<CODE>.xlsx. Units without their own file keep sharing masters.xlsx.
