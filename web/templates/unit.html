@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block content %}
+<h1>Unit summary – {{ sel.rname }}, month to date {{ sel.day.strftime('%B %Y') }} (to {{ sel.day.strftime('%d %b') }})</h1>
+<p class="muted">Variances valued in KES at selling price (as on the spot-check reports): the price each article sold for on POS this month and the two before, incl. VAT and levy (POS net × {{ tax }}), unless a 'Selling Price' (per MC unit) is filled in on masters.xlsx → ArticleMaster (Items & recipes). Each outlet is measured at its last count up to this day. Negative = shortage.</p>
+<form class="row card" method="get">
+  <label>Trend from (month) <input type="month" name="from" value="{{ t0.strftime('%Y-%m') }}"></label>
+  <label>Major variance – KES at least <input type="number" name="thr" value="{{ thr|int }}" step="500" min="0"></label>
+  <label>Show up to (articles) <input type="number" name="top" value="{{ topn }}" min="5" max="200" step="5"></label>
+  <button>Apply</button>
+  {% if not empty %}<a class="btn" href="{{ url_for('unit', **dict(request.args, download=1)) }}">Download the unit summary (Excel)</a>{% endif %}
+</form>
+{% if empty %}<div class="note">No counted days this month yet.</div>{% else %}
+<div class="grid g5" style="margin:12px 0">
+  <div class="metric"><div class="l">Net variance (KES)</div><div class="v {{ 'neg' if tot.net_kes<0 else 'pos' }}">{{ fmtv(tot.net_kes,'kes') }}</div></div>
+  <div class="metric"><div class="l">Gross shortages</div><div class="v neg">{{ fmtv(tot.shortages_kes,'kes') }}</div></div>
+  <div class="metric"><div class="l">Gross overs</div><div class="v pos">{{ fmtv(tot.overs_kes,'kes') }}</div></div>
+  <div class="metric"><div class="l">POS sales incl. VAT</div><div class="v">{{ fmtv(tot.sales_kes,'kes0') }}</div></div>
+  <div class="metric"><div class="l">Net variance % of sales</div><div class="v">{{ fmtv(tot.net_pct_sales,'pct') or '–' }}</div></div>
+</div>
+{% if tot.unpriced %}<p class="muted">{{ tot.unpriced|int }} article line(s) with a variance have no POS price yet and are left out of the KES figures – add a Selling Price under <a href="{{ url_for('items', tab='articles') }}">Items & recipes</a>.</p>{% endif %}
+<h2>By outlet</h2>
+{{ tbl(osh, fmt={'Net KES':'kes','Shortages KES':'kes','Overs KES':'kes','Sales KES':'kes0','Net % of sales':'pct'}) }}
+<h2>Weekly variance (KES)</h2>
+<p class="muted">Each week = the change in variance between the counts in that week (Monday to Sunday, cut at the month's start and end).</p>
+{% if wk|length %}
+{{ chart('bar', wk.index.tolist(), wk_series, money=True) }}
+{{ tbl(wk, index=True, fmt=kes_all(wk)) }}
+{% endif %}
+{% if pv is not none %}
+<h2>Trend this month – variance month to date (KES)</h2>
+{{ chart('line', pv_labels, pv_series, money=True, height=320) }}
+<details class="box"><summary>Day by day (KES)</summary>
+{{ chart('bar', dv_labels, dv_series, money=True) }}
+{{ tbl(dv, index=True, fmt=kes_all(dv)) }}
+</details>
+{% endif %}
+{% if net is not none %}
+<h2>Trend by month (KES)</h2>
+{{ chart('bar', net.index.tolist(), net_series, money=True) }}
+{{ tbl(tt, index=True, fmt={'Net KES':'kes','Shortages KES':'kes','Overs KES':'kes','Sales KES':'kes0','Net % of sales':'pct'}) }}
+<p class="muted">A month in progress is measured at its last count so far. Months before the count data starts are not shown.</p>
+{% endif %}
+<h2>Articles with major variances (KES, month to date)</h2>
+{% if mj|length %}
+{{ tbl(mj.rename(columns={'code':'MC Article No','btl_eq':'btl eq.','days_short':'days short','days_over':'days over','gross':'gross KES'}),
+       fmt=mj_fmt, wide=['pattern'], filter=True, height=520) }}
+<p class="muted">Gross = shortages and overs added without netting, so an article short at one outlet and over at another still shows. Days short / over are counted days at all outlets together.</p>
+<div class="grid g2">
+  {% set sh = mj[mj['Unit total']<0].nsmallest(10,'Unit total') %}{% set ov = mj[mj['Unit total']>0].nlargest(10,'Unit total') %}
+  <div>{% if sh|length %}<h3>Top shortages</h3>{{ chart('bar', sh.article.tolist(), {'KES': sh['Unit total'].tolist()}, horizontal=True, money=True, height=40+28*(sh|length)) }}{% endif %}</div>
+  <div>{% if ov|length %}<h3>Top overs</h3>{{ chart('bar', ov.article.tolist(), {'KES': ov['Unit total'].tolist()}, horizontal=True, money=True, height=40+28*(ov|length)) }}{% endif %}</div>
+</div>
+{% else %}<p class="muted">No article with a variance of KES {{ fmtv(thr,'kes0') }} or more.</p>{% endif %}
+<details class="box"><summary>Article by outlet – every article with a variance this month</summary>
+{{ tbl(aa.rename(columns={'code':'MC Article No','var_cum':'variance (MC unit)','var_cum_btl':'btl eq.','cum_kes':'KES'}) if aa|length else none, fmt={'KES':'kes','price':'kes0','btl eq.':'1'}, filter=True, height=450) }}
+</details>
+{% if art_tr|length and art_tr.shape[1] > 3 %}
+<h2>Article trend by month (KES, all outlets)</h2>
+{{ tbl(art_tr, index=True, fmt=kes_all(art_tr, skip=['months short'])) }}
+{% endif %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,151 @@
+{% extends "base.html" %}{% block content %}
+<h1>Items & recipes</h1>
+<p class="muted">Master data file: <code>{{ path }}</code>. Every change is backed up first (data/masters_backup) and recorded in the audit log.{% if not editable %} You can view only – changes need a controller or admin.{% endif %}</p>
+<div class="tabs">{% for k, l in tabs %}<a href="{{ url_for('items', tab=k) }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}</div>
+<datalist id="arts">{% for o in art_opts %}<option value="{{ o }}">{% endfor %}</datalist>
+
+{% if tab=='missing' %}
+<h2>MC articles not in the inventory master ({{ mc_new|length }})</h2>
+<p class="muted">Movements in MC for articles that are not in ArticleMaster. Until they are added they show as "NOT IN MASTER" and have no unit, group or bottle size.</p>
+{% if mc_new|length %}
+<div class="twrap"><table class="data"><thead><tr><th>MC Article No</th><th>Name in MC</th><th>Outlets</th><th>MC lines</th><th>First</th><th>Last</th><th>Net qty</th><th></th></tr></thead><tbody>
+{% for r in mc_new.itertuples() %}<tr><td>{{ r.mc_code }}</td><td>{{ r.article }}</td><td>{{ r.bars }}</td><td class="num">{{ r.lines }}</td><td>{{ r.first }}</td><td>{{ r.last }}</td><td class="num">{{ fmtv(r.qty) }}</td>
+<td>{% if editable %}<a class="btn" href="{{ url_for('items', tab='articles', new=r.mc_code, name=r.article) }}">Add to inventory</a>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="muted">Every MC article loaded is in the inventory master.</p>{% endif %}
+
+<h2>POS items sold this month that are not set up ({{ pos_new|length }})</h2>
+<p class="muted">Sales the report cannot turn into stock used: the POS item has no MC article, or a cocktail has no recipe. Their stock shows as a false over until they are set up.</p>
+{% if pos_new|length %}
+<div class="twrap"><table class="data"><thead><tr><th>POS item</th><th>Type</th><th>Issue</th><th>Outlets</th><th>Qty</th><th>KES (net)</th><th>Set it up</th></tr></thead><tbody>
+{% for r in pos_new.itertuples() %}<tr><td>{{ r.item }}</td><td>{{ r.line_type }}</td><td>{{ r.issue }}</td><td>{{ r.outlets }}</td><td class="num">{{ fmtv(r.qty) }}</td><td class="num">{{ fmtv(r.amount,'kes0') }}</td>
+<td>{% if editable %}
+  {% if 'recipe' in r.issue %}
+    <a class="btn" href="{{ url_for('items', tab='recipes', new=r.item) }}">Create recipe</a>
+    <form method="post" class="inline row" style="margin-top:4px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="missing"><input type="hidden" name="item" value="{{ r.item }}">
+      <input name="recipe" list="recipes" placeholder="or use the recipe of…" style="width:170px"><button>Use it</button></form>
+  {% else %}
+    <form method="post" class="inline row"><input type="hidden" name="action" value="posmap"><input type="hidden" name="tab" value="missing"><input type="hidden" name="item" value="{{ r.item }}">
+      <input name="article" list="arts" placeholder="MC article…" style="width:230px" required><input name="qty" value="1" size="3" title="MC units per item sold (e.g. 1 tot; 25 for a 750ml bottle sold in tots)">
+      <button>Map</button></form>
+  {% endif %}
+{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+<datalist id="recipes">{% for n in recipe_names %}<option value="{{ n }}">{% endfor %}</datalist>
+<p class="muted">Qty = MC units per item sold: 1 for a tot or a bottle sold as a bottle; 25 (or 23/33) for a whole spirit bottle sold, when MC counts it in tots; 0.2 for a glass of wine (5 glasses a bottle).</p>
+{% else %}<p class="muted">Every POS item sold this month is set up.</p>{% endif %}
+
+<h2>Count-sheet lines not matched to an article ({{ cnames|length }})</h2>
+<p class="muted">Lines printed on the count sheet that the reader cannot turn into an MC article – whatever is written on them is not counted.</p>
+{% if cnames %}{% for n in cnames %}<form method="post" class="row" style="margin:4px 0"><input type="hidden" name="action" value="countname"><input type="hidden" name="tab" value="missing">
+  <input name="name" value="{{ n }}" readonly style="width:220px"><input name="article" list="arts" placeholder="MC article…" style="width:300px" {% if not editable %}disabled{% endif %} required>
+  <label>count units per MC unit <input name="per" value="1" size="3"></label><button {% if not editable %}disabled{% endif %}>Link</button></form>{% endfor %}
+{% else %}<p class="muted">Every printed line is matched.</p>{% endif %}
+
+{% if broken|length %}<h2>Links to MC numbers that are not in the inventory ({{ broken|length }})</h2>
+<p class="muted">POS map, recipe or count-name lines pointing to an MC Article No that ArticleMaster does not have – add the article, or correct the line.</p>{{ tbl(broken, filter=True) }}{% endif %}
+
+{% elif tab=='articles' %}
+{% set f = cur or new or {} %}
+{% if editable %}
+<form method="post" class="card form" style="margin-bottom:14px"><input type="hidden" name="action" value="article"><input type="hidden" name="tab" value="articles">
+  <h3>{{ 'Update article ' ~ f['MC Article No'] if cur else 'Add an article' }}</h3>
+  <div class="grid g4">
+    <label>MC Article No <input name="code" value="{{ f.get('MC Article No','') }}" required {% if cur %}readonly{% endif %}></label>
+    <label style="grid-column:span 2">MC Article Name <input name="name" value="{{ f.get('MC Article Name','') }}" required></label>
+    <label>MC Unit <input name="unit" list="units" value="{{ f.get('MC Unit','') or '' }}" required></label>
+    <label>Overgroup <input name="overgroup" list="ogs" value="{{ f.get('Overgroup','') or '' }}"></label>
+    <label>Subgroup <input name="subgroup" list="sgs" value="{{ f.get('Subgroup','') or '' }}"></label>
+    <label>Units per bottle <input name="upb" value="{{ fmtv(f.get('Units per Bottle')) or 1 }}" title="MC units in one bottle: 25 tots for a 750ml spirit, 1 for beers and wines counted in bottles"></label>
+    <label>Selling price per MC unit (KES, optional) <input name="price" value="{{ fmtv(f.get('Selling Price')) }}"></label>
+    <label>Counted on the count sheet <select name="counted"><option {% if f.get('Counted','Y')=='Y' %}selected{% endif %}>Y</option><option {% if f.get('Counted')=='N' %}selected{% endif %}>N</option></select></label>
+    <label>Active <select name="active"><option {% if f.get('Active','Y')!='N' %}selected{% endif %}>Y</option><option {% if f.get('Active')=='N' %}selected{% endif %}>N</option></select></label>
+    <label>Report as (MC No, optional) <input name="report_as" value="{{ fmtv(f.get('Report As')) }}" title="Roll this article up into another one (e.g. a can into its bottle)"></label>
+    <label>Note <input name="note" value="{{ f.get('Note','') or '' }}"></label>
+  </div>
+  <button class="primary">{{ 'Save changes' if cur else 'Add article' }}</button> {% if cur or new %}<a href="{{ url_for('items', tab='articles') }}">New article instead</a>{% endif %}
+</form>
+<datalist id="units">{% for u in units %}<option value="{{ u }}">{% endfor %}</datalist><datalist id="ogs">{% for u in overgroups %}<option value="{{ u }}">{% endfor %}</datalist><datalist id="sgs">{% for u in subgroups %}<option value="{{ u }}">{% endfor %}</datalist>
+<form method="get" class="row"><input type="hidden" name="tab" value="articles"><label>Edit an article <input name="code" list="arts" style="width:360px" placeholder="type a name or number"></label><button>Open</button></form>
+{% endif %}
+<h2>Articles ({{ a|length }})</h2>
+{{ tbl(a, filter=True, height=560) }}
+
+{% elif tab=='posmap' %}
+{% if editable %}
+<form method="post" class="card form" style="margin-bottom:14px"><input type="hidden" name="action" value="posmap"><input type="hidden" name="tab" value="posmap">
+  <h3>Add or change a POS item</h3>
+  <div class="grid g4">
+    <label style="grid-column:span 2">POS item name (as on the POS report) <input name="item" value="{{ pre_item }}" required></label>
+    <label style="grid-column:span 2">MC article <input name="article" list="arts" required></label>
+    <label>MC units per item sold <input name="qty" value="1" required></label>
+    <label>For <span><label class="inline"><input type="checkbox" name="sources" value="Customer" checked> Customer sales</label> <label class="inline"><input type="checkbox" name="sources" value="Staff" checked> Staff</label></span></label>
+    <label style="grid-column:span 2">Note <input name="note"></label>
+  </div>
+  <button class="primary">Save</button>
+</form>
+<form method="post" class="row" style="margin-bottom:10px"><input type="hidden" name="action" value="posmap_delete"><input type="hidden" name="tab" value="posmap">
+  <label>Remove a POS item from the map <input name="item" required style="width:300px"></label><button class="danger" onclick="return confirm('Remove every map line of this POS item?')">Remove</button></form>
+{% endif %}
+<h2>POS map ({{ pm|length }})</h2>{{ tbl(pm, filter=True, height=560) }}
+
+{% elif tab=='recipes' %}
+<div class="split">
+<div>
+{% if pick or new_name %}
+  {% set cname = pick or new_name %}
+  <form method="post" class="card"><input type="hidden" name="action" value="recipe"><input type="hidden" name="tab" value="recipes">
+    <input type="hidden" name="old_name" value="{{ pick or '' }}"><input type="hidden" name="back" value="{{ url_for('items', tab='recipes', c=cname) }}">
+    <h3>{{ 'Edit recipe' if pick else 'New recipe' }}</h3>
+    <label>Cocktail name (as on the POS report) <input name="cocktail" value="{{ cname }}" required style="width:100%" {% if not editable %}readonly{% endif %}></label>
+    <p class="muted">One line per ingredient. MC qty per serve = recipe qty × conversion, in the article's MC unit (e.g. 1.5 tots × 1; 60 ml × 0.04 = 2.4 tots of 25 ml; 1 bottle of soda × 1).</p>
+    <div class="twrap"><table class="data edit" id="rlines"><thead><tr><th>Ingredient (as in recipe)</th><th>MC article</th><th>Recipe unit</th><th>Qty</th><th>Conversion</th><th>MC unit</th><th></th></tr></thead><tbody>
+    <tr class="tpl" style="display:none"><td><input name="ingredient[]" disabled></td><td><input name="article[]" list="arts" disabled></td><td><input name="unit[]" size="5" value="Tot" disabled></td>
+      <td><input name="qty[]" size="4" disabled></td><td><input name="conv[]" size="4" value="1" disabled></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>
+    {% for r in lines.itertuples(index=False) %}{% set c = (r[2]|int) if r[2]==r[2] and r[2] is not none else none %}
+    <tr><td><input name="ingredient[]" value="{{ r[1] if r[1] is not none and r[1]==r[1] else '' }}"></td><td><input name="article[]" list="arts" value="{{ article_label.get(c, c) if c else '' }}"></td>
+      <td><input name="unit[]" size="5" value="{{ r[3] if r[3] is not none and r[3]==r[3] else '' }}"></td><td><input name="qty[]" size="4" value="{{ fmtv(r[4]) }}"></td><td><input name="conv[]" size="4" value="{{ fmtv(r[5]) }}"></td>
+      <td>{{ mc_unit.get(c, '?') if c else '' }}</td><td><a href="#" data-delrow>✕</a></td></tr>{% endfor %}
+    {% if not lines|length %}<tr><td><input name="ingredient[]"></td><td><input name="article[]" list="arts"></td><td><input name="unit[]" size="5" value="Tot"></td><td><input name="qty[]" size="4"></td><td><input name="conv[]" size="4" value="1"></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>{% endif %}
+    </tbody></table></div>
+    {% if editable %}<p><a href="#" class="btn" data-addrow="rlines">+ Add an ingredient</a></p>
+    <button class="primary">Save recipe</button>{% endif %}
+  </form>
+  {% if pick and editable %}<form method="post" style="margin-top:8px"><input type="hidden" name="action" value="recipe_delete"><input type="hidden" name="tab" value="recipes"><input type="hidden" name="cocktail" value="{{ pick }}">
+    <button class="danger" onclick="return confirm('Delete the recipe {{ pick }}?')">Delete this recipe</button></form>{% endif %}
+{% else %}
+  <div class="note">Pick a cocktail on the right to view or edit its recipe{% if editable %}, or start a new one{% endif %}.</div>
+{% endif %}
+{% if editable %}<form method="get" class="row card" style="margin-top:12px"><input type="hidden" name="tab" value="recipes"><label>New cocktail <input name="new" required placeholder="name as on the POS report"></label><button>Start</button></form>{% endif %}
+<h3>POS names that use another recipe</h3>
+{{ tbl(aliases, filter=True, height=260) }}
+{% if editable %}<form method="post" class="row" style="margin-top:6px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="recipes">
+  <label>POS name <input name="item" required></label><label>uses the recipe <input name="recipe" list="rnames" required></label><button>Save</button></form>{% endif %}
+</div>
+<div>
+  <h3>Cocktails ({{ names|length }})</h3>
+  <datalist id="rnames">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+  <input class="tfilter" data-table="rlist" placeholder="Filter…">
+  <div class="twrap" style="max-height:640px"><table class="data" id="rlist"><thead><tr><th>Cocktail</th><th>Lines</th></tr></thead><tbody>
+  {% for r in rsum.itertuples() %}<tr><td><a href="{{ url_for('items', tab='recipes', c=r.Cocktail) }}">{{ r.Cocktail }}</a></td><td class="num">{{ r.ingredients }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</div>
+</div>
+
+{% elif tab=='countnames' %}
+{% if editable %}
+<form method="post" class="card form" style="margin-bottom:14px"><input type="hidden" name="action" value="countname"><input type="hidden" name="tab" value="countnames">
+  <h3>Add or correct a count-sheet name</h3>
+  <div class="grid g4">
+    <label>Name as written / printed on the count sheet <input name="name" value="{{ pre_name }}" required></label>
+    <label style="grid-column:span 2">MC article <input name="article" list="arts" required></label>
+    <label>Count units per MC unit <input name="per" value="1" title="5 when wine is counted in glasses and MC counts bottles"></label>
+    <label>Count unit <input name="cunit" placeholder="Bottle / Glass / Tot"></label>
+  </div>
+  <button class="primary">Save</button> <span class="muted">An existing name is corrected in place (e.g. "Vinecrafter Shiraz" pointing to the wrong article).</span>
+</form>
+{% endif %}
+{% if cnames %}<div class="note warn">Printed lines not matched: {{ cnames|join(', ') }}</div>{% endif %}
+<h2>Count-sheet names ({{ cn|length }})</h2>{{ tbl(cn, filter=True, height=560) }}
+{% endif %}
+{% endblock %}

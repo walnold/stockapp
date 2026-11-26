@@ -1,0 +1,16 @@
+# Bar stock control – Flask web app.  PC:  pip install -r requirements.txt   Server:  pip install -r requirements-server.txt
+pandas>=2.0
+openpyxl>=3.1
+xlrd>=2.0
+xlsxwriter>=3.0
+flask>=3.0
+python-dotenv>=1.0
+markdown>=3.5
+cloudinary>=1.40
+pillow>=10.0
+pypdfium2>=4.0      # renders PDF scan pages; if it cannot be installed, pypdf below is used instead
+pypdf>=4.0          # pure Python: cuts PDF pages out so they can be read without pypdfium2
+anthropic>=0.40
+tabulate>=0.9
+PyMySQL>=1.1        # pure Python driver for MariaDB / MySQL (DATABASE_URL); not needed with SQLite
+waitress>=3.0       # web server for run_web.py on a PC (shared hosting uses Passenger instead)

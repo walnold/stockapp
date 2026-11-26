@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block content %}
+<h1>Day variance – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
+{% if empty %}<div class="note">No data for this bar and month yet.</div>{% else %}
+<form method="get" class="row card">
+  <label class="inline"><input type="radio" name="view" value="mtd" {% if view=='mtd' %}checked{% endif %}> Month to date (opening → this day)</label>
+  <label class="inline"><input type="radio" name="view" value="day" {% if view=='day' %}checked{% endif %}> This day only</label>
+  <label class="inline"><input type="hidden" name="big" value="0"><input type="checkbox" name="big" value="1" {% if big %}checked{% endif %}> Only variances of 1 bottle equivalent or more</label>
+  <button>Show</button>
+</form>
+<p class="muted">{% if view=='mtd' %}Month to date: opening + every MC movement and POS sale from the 1st up to this day = expected, against this day's count.{% else %}This day only: the movements of this day; Expected is still the month-to-date figure.{% endif %}</p>
+{% if view=='mtd' and asof != sel.day %}<div class="note">No count for {{ sel.day.strftime('%d %b') }} – month to date as at the last count, <b>{{ asof.strftime('%a %d %b') }}</b>.</div>{% endif %}
+{{ tbl(dd, fmt={'var_cum_btl':'1','var_day_btl':'1','var_cum':'1','var_day':'1'}, wide=['MC documents'], filter=True, height=640) }}
+{% endif %}
+{% endblock %}

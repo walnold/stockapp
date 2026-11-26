@@ -1,0 +1,56 @@
+{% extends "base.html" %}{% block content %}
+<h1>Count scans – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
+<p class="muted">The scanned count sheets behind the stored counts. The <b>active</b> scan is the one the stored count came from; a scan stops being active when the count is replaced by another file or cleared. {% if cloud_ready %}Scans are copied to Cloudinary.{% else %}<b>Cloudinary is not set up</b> – scans are kept on this PC only (add the credentials to the .env file).{% endif %}</p>
+<h2>Counts stored for this day</h2>
+{{ tbl(counts, empty='No count stored for this day.') }}
+
+<h2>Active scans ({{ active|length }})</h2>
+{% if not details %}<p class="muted">No scan is kept for this day.</p>{% endif %}
+{% for d in details %}{% set r = d.scan %}
+<div class="card" style="margin-bottom:14px">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <div><b>{{ r.kind }}</b> count of {{ r.date }} · {{ r.file_name }} · {{ r.pages }} page(s) · saved {{ r.saved_at }} by {{ r.username }} · {{ r.source }}</div>
+    <div>
+      {% if r.cloud_status=='uploaded' %}<span class="pill ok">on Cloudinary</span> <a class="btn" href="{{ r.cloud_url }}" target="_blank" rel="noopener">Open the Cloudinary copy</a>
+      {% elif r.cloud_status=='failed' %}<span class="pill bad" title="{{ r.cloud_error }}">upload failed</span>
+      {% elif r.cloud_status=='not set up' %}<span class="pill wait">kept on this PC (Cloudinary not set up)</span>
+      {% else %}<span class="pill wait">{{ r.cloud_status or 'pending' }}</span>{% endif %}
+      {% if r.cloud_status!='uploaded' and can('upload') %}<form method="post" action="{{ url_for('scan_upload', sid=r.id) }}" class="inline"><button>Upload to Cloudinary now</button></form>{% endif %}
+      {% if d.exists %}<a class="btn" href="{{ url_for('scan_file', sid=r.id) }}">Download the scan</a>{% endif %}
+    </div>
+  </div>
+  {% if r.cloud_status=='failed' %}<p class="muted">Upload error: {{ r.cloud_error }}</p>{% endif %}
+  <div class="split" style="margin-top:10px">
+    <div>
+      <h3>Count stored ({{ d.lines|length }} articles)</h3>{{ tbl(d.lines, filter=True, height=360) }}
+      {% if d.ds|length %}<details class="box"><summary>Lines as read from the scan ({{ d.ds|length }})</summary>{{ tbl(d.ds, wide=['issues'], filter=True, height=360) }}</details>{% endif %}
+    </div>
+    <div class="pages">{% if d.exists %}{% for i in d.pages %}{% if d.pdf_preview %}<iframe src="{{ url_for('scan_image', sid=r.id, n=i) }}" title="page {{ i }}" loading="lazy" style="width:100%;height:760px;border:1px solid #ddd"></iframe>
+    {% else %}<img src="{{ url_for('scan_image', sid=r.id, n=i) }}" loading="lazy" alt="page {{ i }}">{% endif %}<div class="muted">Page {{ i }}</div>{% endfor %}{% else %}<p class="muted">The scan file is no longer on the server.</p>{% endif %}</div>
+  </div>
+</div>
+{% endfor %}
+
+{% if older|length %}<details class="box"><summary>Earlier scans for this day, no longer active ({{ older|length }})</summary>
+{{ tbl(older[['id','kind','file_name','pages','saved_at','username','source','cloud_status','cloud_url']]) }}</details>{% endif %}
+{% if legacy|length %}<div class="note">Saved before scans were kept: the reviewed lines of {{ legacy|length }} scan(s) for this day are in data/ocr ({{ legacy_names|join(', ') }}); the scan file itself was not kept.</div>{% endif %}
+
+{% if can('upload') %}
+<details class="box"><summary>Attach a scan to this day's count (no AI reading)</summary>
+<p class="muted">For a count loaded from Excel or typed in: keeps the signed count sheet with it{% if cloud_ready %} and uploads it to Cloudinary{% endif %}.</p>
+<form method="post" action="{{ url_for('scan_attach') }}" enctype="multipart/form-data" class="row">
+  <label>Scan (PDF or photo) <input type="file" name="scan" accept=".pdf,.png,.jpg,.jpeg,.webp" required></label>
+  <label>Count <select name="kind"><option>Daily</option><option>Opening</option><option>Spot</option></select></label>
+  <button class="primary">Attach</button></form>
+</details>
+{% endif %}
+
+<h2>Scans this month – {{ month }}</h2>
+{% if month_list|length %}
+<div class="twrap"><table class="data"><thead><tr><th>Date</th><th>Active scans</th><th>Counts</th><th>Cloudinary</th><th></th></tr></thead><tbody>
+{% for r in month_list.itertuples() %}<tr><td>{{ r.date }}</td><td class="num">{{ r.scans }}</td><td>{{ r.kinds }}</td><td>{{ r.cloud }}</td>
+<td><form method="post" action="{{ url_for('select') }}" class="inline"><input type="hidden" name="day" value="{{ r.date }}"><input type="hidden" name="next" value="{{ url_for('scans') }}"><button>View</button></form></td></tr>{% endfor %}
+</tbody></table></div>
+{% if can('upload') and cloud_ready %}<form method="post" action="{{ url_for('scan_upload_pending') }}" style="margin-top:8px"><button>Upload every scan of this bar not yet on Cloudinary</button></form>{% endif %}
+{% else %}<p class="muted">No scans kept for this bar this month.</p>{% endif %}
+{% endblock %}

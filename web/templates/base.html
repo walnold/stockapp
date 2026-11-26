@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ page_title|default('Bar stock control') }}{% endblock %} – Bar stock control</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=static_v) }}">
+<script src="{{ url_for('static', filename='chart.umd.js', v=static_v) }}"></script>
+<script src="{{ url_for('static', filename='app.js', v=static_v) }}" defer></script>
+</head>
+<body>
+{% if me %}
+<aside class="side">
+  <div class="brand">Bar stock control</div>
+  <div class="who">{{ me.full_name or me.username }} · {{ 'main admin' if (me.role=='admin' and not me.restaurant) else me.role }}{% if me.restaurant %}, {{ me.restaurant }}{% endif %}</div>
+  {% if sel %}
+  <form class="pick" method="post" action="{{ url_for('select') }}">
+    <input type="hidden" name="next" value="{{ here }}">
+    <label>Restaurant
+      <select name="rest" onchange="this.form.submit()">
+        {% for r in sel.rests.itertuples() %}<option value="{{ r.restaurant }}" {% if r.restaurant==sel.rcode %}selected{% endif %}>{{ r.restaurant_name }} ({{ r.restaurant }})</option>{% endfor %}
+      </select></label>
+    <label>Bar
+      <select name="bar" onchange="this.form.submit()">
+        {% for b in sel.bars.itertuples() %}<option value="{{ b.bar_key }}" {% if b.bar_key==sel.bar %}selected{% endif %}>{{ b.name }}{% if b.kind!='Standard' %} – {{ b.kind }}{% endif %}</option>{% endfor %}
+      </select></label>
+    <label>Trading day <small>(count = close of this day)</small>
+      <input type="date" name="day" value="{{ sel.day.isoformat() }}" onchange="this.form.submit()"></label>
+    <div class="daynav">
+      <button name="day" value="{{ (sel.day - timedelta(days=1)).isoformat() }}">◀ day</button>
+      <button name="day" value="{{ (sel.day + timedelta(days=1)).isoformat() }}">day ▶</button>
+    </div>
+  </form>
+  {% if sel.kind != 'Standard' %}<div class="kindnote">{{ bar_kinds[sel.kind] }}</div>{% endif %}
+  {% endif %}
+  <nav>
+    {% for ep, label in pages %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint==ep or request.endpoint.startswith(ep + '_') }}">{{ label }}</a>{% endfor %}
+  </nav>
+  <div class="sidefoot">
+    {% if reset_requests %}<a class="alert" href="{{ url_for('users') }}">{{ reset_requests }} password reset request(s)</a>{% endif %}
+    <a href="{{ url_for('my_password') }}">My account / password</a>
+    <a href="{{ url_for('logout') }}">Log out</a>
+  </div>
+</aside>
+{% endif %}
+<main class="{{ 'with-side' if me else 'plain' }}">
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% if sel and me and request.endpoint not in ('users','bars','audit') %}
+  <div class="crumb">{{ sel.rname }} · <b>{{ sel.bar_label }}</b> · {{ sel.day.strftime('%a %d %b %Y') }}</div>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

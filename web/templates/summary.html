@@ -1,0 +1,57 @@
+{% extends "base.html" %}{% block content %}
+<h1>Summary – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
+{% for r in splits.itertuples() %}
+<div class="note warn"><b>{{ r.doc }}</b> (posted {{ r.posted }}, {{ r.type }}) looks like an <b>opening split</b>: {{ r.equal_to_opening }} of its {{ r.articles }} articles have exactly the quantity of the {{ r.bar_with_matching_opening }} opening count. The stock was already counted at opening, so this document counts it a second time – one bar shows an over, the other the same shortage.
+{% if me.role=='admin' %}<form method="post" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}">
+<input type="hidden" name="why" value="Opening split: {{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count">
+<button>Exclude {{ r.doc }} for all bars of {{ sel.rcode }}</button></form>{% else %}<i>Ask an admin to confirm and exclude it.</i>{% endif %}</div>
+{% endfor %}
+{% if empty %}<div class="note">{{ 'No events this month yet.' if sel.kind=='Event' else 'No data for this bar and month yet.' }}</div>{% else %}
+{% if not sm.day_counted %}
+  {% if sm.asof %}<div class="note warn">No count loaded for <b>{{ sel.day.strftime('%a %d %b') }}</b>, so the day's own variance cannot be measured. The month to date is shown <b>as at the last count, {{ sm.asof.strftime('%a %d %b') }}</b>. Sales and MC movements after that count are picked up by the next count.</div>
+  {% else %}<div class="note">No count loaded yet this month – expected stock is shown; the variance starts with the first count.</div>{% endif %}
+{% endif %}
+<div class="grid g4" style="margin:10px 0">
+  <div class="metric"><div class="l">Day variance (btl eq.)</div><div class="v {{ 'neg' if sm.day_btl<0 else 'pos' if sm.day_btl>0 }}">{{ fmtv(sm.day_btl,'1') if sm.day_counted else 'no count' }}</div></div>
+  <div class="metric"><div class="l">Shortages</div><div class="v neg">{{ fmtv(sm.short_btl,'1') or '0' }}</div></div>
+  <div class="metric"><div class="l">Overs</div><div class="v pos">{{ fmtv(sm.over_btl,'1') or '0' }}</div></div>
+  <div class="metric"><div class="l">Month to date{% if sm.asof and not sm.day_counted %} (as at {{ sm.asof.strftime('%d %b') }}){% endif %}</div><div class="v {{ 'neg' if sm.cum_btl<0 else 'pos' if sm.cum_btl>0 }}">{{ fmtv(sm.cum_btl,'1') if sm.asof else '–' }}</div></div>
+</div>
+<p class="muted">Opening: {{ res.opening_source }}</p>
+{% if cov is not none and cov|length %}{% set gaps = cov[cov.missing != ''] %}
+<details class="box"><summary>Uploads by day – {{ gaps|length ~ ' day(s) with something missing' if gaps|length else 'all complete' }}</summary>{{ tbl(cov, wide=['missing']) }}</details>
+{% endif %}
+
+<h2>Possible explanations for the day's variances</h2>
+{% if not expl_n %}<p class="muted">No count for this day, or no variance of 1 bottle equivalent or more.</p>{% else %}
+<p class="muted">Each variance of 1 bottle equivalent or more is tested against known sources (receipts, transfers, the other bars, the previous and next counts, blank lines, whole bottles, MC documents, recipes). These are pointers on where to look, not conclusions.</p>
+{{ tbl(mix, index=True, fmt={'btl_eq':'1'}) }}
+<form method="get" class="row card" style="margin:8px 0">
+  <label>Show causes<br>{% for c in mix.index %}<label class="inline" style="margin-right:10px"><input type="checkbox" name="cause" value="{{ c }}" {% if c in picked %}checked{% endif %}> {{ c }}</label>{% endfor %}</label>
+  <label>Confidence <select name="conf"><option value="all" {% if conf=='all' %}selected{% endif %}>all</option><option value="medium" {% if conf=='medium' %}selected{% endif %}>medium and high</option><option value="high" {% if conf=='high' %}selected{% endif %}>high only</option></select></label>
+  <button>Apply</button>
+</form>
+{{ tbl(ex, fmt={'var_day_btl':'1','var_day':'1'}, wide=['evidence','what to check'], mid=['article','cause','other_causes'], height=420, filter=True) }}
+{% endif %}
+
+<h2 id="ask">Ask about this report</h2>
+<p class="muted">Questions are answered from this bar's figures for the month – read only: nothing can be changed from here. Examples: <i>What were the biggest shortages today?</i> · <i>Why is Bulleit short?</i> · <i>Show Tusker Malt for the week</i> · <i>Which MC documents moved Mura Tatu?</i></p>
+<div class="qa">{% for q, a in qa_hist %}<div class="q">You: {{ q }}</div><div class="a">{{ a }}</div>{% endfor %}</div>
+<form method="post" class="row card" style="margin-top:8px">
+  <input type="hidden" name="action" value="ask">
+  <label style="flex:1">Your question <input name="question" style="width:100%" placeholder="e.g. Why is Tusker Malt short on the 5th?" required></label>
+  {% if not has_key %}<label>Anthropic API key (optional) <input type="password" name="key" autocomplete="off"></label>{% endif %}
+  <button class="primary">Ask</button>
+</form>
+{% if qa_hist %}<form method="post"><input type="hidden" name="action" value="clearqa"><button>Clear the questions</button></form>{% endif %}
+
+<h2>By overgroup (bottle equivalents)</h2>
+{{ tbl(sm.by_group, index=True, fmt={'var_day_btl':'1','var_cum_btl':'1'}) }}
+<h2>Variance by day</h2>
+{{ chart('bar', daily.index.map(fmtv)|list, {'Day variance (btl eq.)': daily['var_day_btl'].tolist()}) }}
+{{ tbl(daily, index=True, fmt={'var_day_btl':'1','sales_kes':'kes0'}) }}
+<h2>Observations</h2>
+<ul>{% for cat, code, x in observations %}<li><b>{{ cat }}</b> – {{ x }}</li>{% endfor %}</ul>
+<form method="post"><input type="hidden" name="action" value="report"><button class="primary">Download the Excel report</button></form>
+{% endif %}
+{% endblock %}

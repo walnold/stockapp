@@ -1,0 +1,20 @@
+{% extends "base.html" %}{% block content %}
+<h1>Article history</h1>
+{% if empty %}<div class="note">No data for this bar and month yet.</div>{% else %}
+<form method="get" class="row card"><label>Article <select name="code" onchange="this.form.submit()">{% for r in arts.itertuples() %}<option value="{{ r.code }}" {% if r.code==code %}selected{% endif %}>{{ r.article }}</option>{% endfor %}</select></label></form>
+<h2>{{ name }} ({{ code }})</h2>
+{{ chart('line', a.date.map(fmtv)|list, {'expected': a.expected.tolist(), 'count': a['count'].tolist()}) }}
+{{ tbl(a_tot, fmt={'var_day':'1','var_cum':'1'}, total=True) }}
+<p class="muted"><b>sold</b> is everything POS sales took out of this article's stock, split into
+{% if spirit %}<b>{{ labels.singles }}</b> (single tots), <b>{{ labels.bottles }}</b> (whole bottles, any size; <b>{{ labels.bottle_units }}</b> = the same in tots),{% else %}{% if labels.has_glass %}<b>{{ labels.singles }}</b>, {% endif %}<b>{{ labels.bottle_units }}</b>,{% endif %}
+<b>{{ labels.cocktails }}</b> (cocktail recipes × cocktails sold) and <b>{{ labels.staff }}</b> (staff drinks and staff cocktails).
+{% if spirit %}{{ labels.singles }} + {{ labels.bottle_units }} + {{ labels.cocktails }} + {{ labels.staff }} = sold. {% else %}{% if labels.has_glass %}{{ labels.singles }} + {% endif %}{{ labels.bottle_units }} + {{ labels.cocktails }} + {{ labels.staff }} = sold. {% endif %}
+TOTAL: opening, the month's movements added up, then the closing expected stock and count of the last day shown; var_day added up equals the month-to-date variance at the last count. Check: opening + trfrom − trto − usg − sold = expected.</p>
+<h2>How it was sold this month ({{ items|length }} POS items)</h2>
+{{ tbl(items, empty='No POS sales of this article this month.') }}
+<p class="muted">Cocktail lines use the recipe quantity in Items & recipes → Cocktail recipes; if the bar pours a different amount, correct the recipe there.</p>
+<h2>MC documents for this article this month ({{ mc|length }})</h2>
+{% if mc|length %}{{ tbl(mc) }}{% else %}<p class="muted">No MC movement loaded for this article this month. If MC shows one, check Data checks → MC file check, or run <code>python -m klg_daily mccheck --user YOU --bar {{ sel.bar }} --mc FILE --find "{{ name.split()[0] }}"</code>.</p>{% endif %}
+{% if nts|length %}<h2>Notes on this article</h2>{{ tbl(nts, wide=['text']) }}{% endif %}
+{% endif %}
+{% endblock %}

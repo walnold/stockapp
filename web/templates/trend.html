@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block content %}
+<h1>Trend across months – {{ sel.bar_label }}</h1>
+<p class="muted">Continuous tracking across months: each month runs from its own opening (the previous month's closing count), so the months join up.</p>
+<form method="get" class="row card"><label>From <input type="date" name="from" value="{{ d0 }}"></label><label>To <input type="date" name="to" value="{{ d1 }}"></label><button>Show</button></form>
+{% if ms.empty %}<div class="note">No data in this period.</div>{% else %}
+<h2>By month (bottle equivalents)</h2>{{ tbl(ms, fmt={'variance_btl':'1','running_total_btl':'1','sales_kes':'kes0'}) }}
+<h2>Day variance across the period</h2>{{ chart('bar', daily.index.map(fmtv)|list, {'btl eq.': daily.tolist()}) }}
+<h2>Articles – variance by month (bottle equivalents)</h2>{{ tbl(piv, index=True, filter=True, height=500, fmt=dict.fromkeys(piv.columns|list, '1')) }}
+<h2>Article over the period</h2>
+<form method="get" class="row"><input type="hidden" name="from" value="{{ d0 }}"><input type="hidden" name="to" value="{{ d1 }}">
+<label>Article <select name="code" onchange="this.form.submit()">{% for r in arts.itertuples() %}<option value="{{ r.code }}" {% if r.code==code %}selected{% endif %}>{{ r.article }}</option>{% endfor %}</select></label></form>
+{{ chart('line', a.date.map(fmtv)|list, {'expected': a.expected.tolist(), 'count': a['count'].tolist()}) }}
+{{ tbl(a, fmt={'var_day':'1','var_cum':'1'}) }}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block content %}
+<h1>Restaurants & bars</h1>
+{% if main %}
+<h2>Restaurants</h2>{{ tbl(rests) }}
+<form method="post" class="card form" style="margin-top:10px"><h3>Add a restaurant (with its bars)</h3><input type="hidden" name="action" value="addrest">
+<div class="grid g2"><label>Short code (e.g. CNV) <input name="code" required></label><label>Name (e.g. The Carnivore) <input name="name" required></label></div>
+<label>Bars, separated by commas (e.g. Main Bar, Pool Bar) <input name="bars"></label><button class="primary">Add restaurant</button></form>
+{% endif %}
+<h2>Bars</h2>{{ tbl(allbars) }}
+<div class="grid g3" style="margin-top:12px">
+<form method="post" class="card form"><h3>Add a bar</h3><input type="hidden" name="action" value="addbar">
+  {% if main %}<label>Restaurant <select name="rest">{% for r in rest_codes %}<option>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+  <label>Bar name <input name="name" required></label>
+  <label>Type <select name="kind">{% for k, d in kinds.items() %}<option value="{{ k }}">{{ k }} – {{ d }}</option>{% endfor %}</select></label>
+  <button class="primary">Add bar</button></form>
+<form method="post" class="card form"><h3>Close or reopen a bar</h3><p class="muted">Its data is kept.</p><input type="hidden" name="action" value="status">
+  <label>Bar <select name="bar">{% for b in allbars.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+  <label>Status <select name="status"><option>active</option><option>closed</option></select></label><button>Apply</button></form>
+<form method="post" class="card form"><h3>Change a bar's type</h3><input type="hidden" name="action" value="kind">
+  <label>Bar <select name="bar">{% for b in allbars.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }}) – now {{ b.kind }}</option>{% endfor %}</select></label>
+  <label>Type <select name="kind">{% for k, d in kinds.items() %}<option value="{{ k }}">{{ k }} – {{ d }}</option>{% endfor %}</select></label><button>Apply type</button></form>
+</div>
+<p class="muted">Master data: a restaurant uses data/masters.xlsx unless a file data/masters_&lt;CODE&gt;.xlsx exists (its own articles, POS map and recipes).</p>
+{% endblock %}

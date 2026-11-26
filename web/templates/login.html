@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="loginbox">
+<h1>Bar stock control</h1>
+{% if first %}
+  <h2>First run – create the administrator</h2>
+  <form method="post" class="form">
+    <input type="hidden" name="form" value="first">
+    <label>User name <input name="u" required autocomplete="username" pattern="[a-z0-9][a-z0-9._\-]{1,63}" title="lower-case letters, digits, . _ or -, no spaces"></label>
+    <label>First name <input name="first" required></label>
+    <label>Second name <input name="second" required></label>
+    <label>Payroll number <input name="payroll"></label>
+    <label>E-mail (for password reset links) <input name="email" type="email" autocomplete="email"></label>
+    <label>Password (8+ characters) <input name="p1" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>Repeat password <input name="p2" type="password" required autocomplete="new-password"></label>
+    <button class="primary">Create administrator</button>
+  </form>
+  <p class="muted">Or on the server: <code>python manage.py user add USERNAME --role admin</code></p>
+{% else %}
+  <form method="post" class="form">
+    <input type="hidden" name="form" value="login">
+    <label>User name or e-mail <input name="u" required autofocus autocomplete="username"></label>
+    <label>Password <input name="p" type="password" required autocomplete="current-password"></label>
+    <button class="primary">Log in</button>
+  </form>
+  <details class="box"><summary>Forgot password?</summary>
+    <p>Enter your user name or e-mail address. {% if mail_ready %}We e-mail you a link to choose a new password (it works once and expires after a while).
+       If your account has no e-mail address, your administrator is asked instead and will give you a <b>temporary password</b>.
+       {% else %}Your administrator is asked to reset it and will give you a <b>temporary password</b>, which you change when you log in.{% endif %}</p>
+    <form method="post" class="form">
+      <input type="hidden" name="form" value="forgot">
+      <label>User name or e-mail <input name="u" required></label>
+      <label>Message to the admin (optional) <input name="note" placeholder="e.g. Garden controller – please call me on ext. 214"></label>
+      <button>{{ 'E-mail me a reset link' if mail_ready else 'Request a password reset' }}</button>
+    </form>
+    <p class="muted">No other admin? On the server: <code>python manage.py user reset &lt;user name&gt;</code></p>
+  </details>
+{% endif %}
+</div>
+{% endblock %}

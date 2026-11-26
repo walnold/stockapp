@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block content %}
+<h1>Data checks – {{ sel.bar_label }}</h1>
+<h2>Uploads by day</h2>
+{% set cov = res.get('coverage') %}
+{% if cov is not none and cov|length %}
+<p class="muted">What was loaded for each day of the month. A day without a count still shows the month to date as at the last count; a month-to-date POS report or MC export loaded later covers the days before it.{% if sel.kind=='Event' %} Outside catering: days with nothing loaded are days with no event.{% endif %}{% if sel.kind=='Warehouse' %} Virtual warehouse: no POS sales are expected.{% endif %}</p>
+{{ tbl(cov, wide=['missing']) }}{% endif %}
+{% if res.get('pos_ignored') %}<div class="note warn">{{ res.pos_ignored }} POS lines are loaded for this virtual warehouse; they are not used (a warehouse posts no sales).</div>{% endif %}
+<h2>Opening split documents</h2>
+{% if splits|length %}{% for r in splits.itertuples() %}<div class="note warn"><b>{{ r.doc }}</b> looks like an opening split ({{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count).
+{% if me.role=='admin' %}<form method="post" action="{{ url_for('summary') }}" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}"><input type="hidden" name="why" value="Opening split: {{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count"><button>Exclude {{ r.doc }} for all bars of {{ sel.rcode }}</button></form>{% endif %}</div>{% endfor %}
+{{ tbl(splits) }}{% else %}<p class="muted">No MC document early in the month repeats an opening count (already-excluded documents are not shown).</p>{% endif %}
+<h2>MC file check – latest MC upload</h2>
+{% if fc|length %}<p class="muted">{{ fc.file.iloc[0] }}, loaded {{ fc.loaded_at.iloc[0] }} by {{ fc.username.iloc[0] }}: lines the reader corrected or could not use.</p>{{ tbl(fc.drop(columns=['bar']), wide=['issue','action']) }}
+{% else %}<p class="muted">Every line of the latest MC file was read and used (or no file has been loaded since this check was added).</p>{% endif %}
+{% if res.get('mc_other') is not none and res.mc_other|length %}<h2>MC lines with a movement type the report does not use</h2>{{ tbl(res.mc_other) }}{% endif %}
+<h2>MC lines changed, removed or back-dated between uploads</h2>{{ tbl(changes, filter=True, height=400) }}
+{% if res.get('excluded') is not none and res.excluded|length %}<h2>MC lines excluded (masters.xlsx → ExcludeDocs)</h2>{{ tbl(res.excluded.drop(columns=['excluded'], errors='ignore'), height=400) }}{% endif %}
+<h2>POS items not mapped</h2>
+{% if um|length %}<p class="muted">Map them under <a href="{{ url_for('items', tab='missing') }}">Items & recipes → Not in inventory</a>.</p>{% endif %}
+{{ tbl(um, empty='Every POS item sold this month is mapped.') }}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block content %}
+<h1>Audit log</h1>
+<p class="muted">Every login, upload, re-upload, clear, note change, report, master-data change, user / restaurant / bar change – who, what, when. Replaced or cleared data is kept in the history below.{% if not main %} Showing <b>{{ me.restaurant }}</b> only.{% endif %}</p>
+<form method="get" class="row card">
+  {% if main %}<label>Restaurant <select name="rest"><option>(all)</option>{% for r in rlist %}<option {% if a.get('rest')==r %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+  <label>User <select name="user"><option>(all)</option>{% for u in users %}<option {% if a.get('user')==u %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+  <label>Bar <select name="bar"><option>(all)</option>{% for b in bars %}<option {% if a.get('bar')==b %}selected{% endif %}>{{ b }}</option>{% endfor %}<option {% if a.get('bar')=='(none)' %}selected{% endif %}>(none)</option></select></label>
+  <label>Since <input type="date" name="since" value="{{ since }}"></label>
+  <button>Show</button>
+  <button name="csv" value="1">Download CSV</button>
+</form>
+{{ tbl(au, wide=['detail'], filter=True, height=480) }}
+<details class="box" {% if old is not none %}open{% endif %}><summary>History – data that was replaced, cleared or edited</summary>
+{{ tbl(h, height=300) }}
+<form method="get" class="row" style="margin-top:8px">{% for k in ['rest','user','bar','since'] %}{% if a.get(k) %}<input type="hidden" name="{{ k }}" value="{{ a.get(k) }}">{% endif %}{% endfor %}
+<label>Show the old data of entry <select name="hid">{% for i in h.id %}<option {% if a.get('hid')==i|string %}selected{% endif %}>{{ i }}</option>{% endfor %}</select></label><button>Show</button></form>
+{% if old is not none %}{{ tbl(old, height=400) }}{% endif %}
+</details>
+{% endblock %}

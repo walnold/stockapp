@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block content %}
+<h1>Issues – {{ sel.rname if scope=='all' else sel.bar_label }}, {{ from_day.strftime('%d %b') }} to {{ sel.day.strftime('%d %b %Y') }}</h1>
+<p class="muted">Worked out afresh from the uploaded counts, MC lines and POS sales every time this page opens – nothing here is typed in. Upload the latest files and the lists update.</p>
+<form method="get" class="row card">
+  <label>Show <select name="scope"><option value="all" {% if scope=='all' %}selected{% endif %}>all bars of {{ sel.rcode }}</option><option value="bar" {% if scope=='bar' %}selected{% endif %}>{{ sel.bar_label }} only</option></select></label>
+  <label>From <input type="date" name="from" value="{{ from_day }}"></label>
+  <button>Show</button>
+  <a class="btn" href="{{ url_for('issues', scope=scope, **{'from': from_day.isoformat(), 'download': 1}) }}">Download (Excel)</a>
+</form>
+<div class="grid g4" style="margin:12px 0">
+  <div class="metric"><div class="l">Timing swings</div><div class="v">{{ r.timing|length }}</div><div class="l">KES {{ fmtv(timing_kes,'kes0') or 0 }} moved back and forth</div></div>
+  <div class="metric"><div class="l">Back-dated MC documents</div><div class="v">{{ r.backdated|length }}</div></div>
+  <div class="metric"><div class="l">Count swings (no MC document)</div><div class="v">{{ r.counting|length }}</div><div class="l">KES {{ fmtv(count_kes,'kes0') or 0 }}</div></div>
+  <div class="metric"><div class="l">Excluded MC lines</div><div class="v">{{ r.excluded|length }}</div></div>
+</div>
+
+<details class="box"><summary>How these lists are worked out</summary>
+<ol>
+  <li><b>Timing swings.</b> For every article, each counted day's variance is compared with the next counted day's. When one day shows a variance of at least one bottle (or bottle equivalent) and the next day shows the opposite variance of at least half that size, and an MC document moved the article on one of the two days, the stock moved (or arrived) on one day while MC carries the other date – or a delivery was posted before it reached the bar or the count. Such pairs net out over the two days but make each day's report wrong. Example: TM2610-01721 – Garden to Main, goods moved on 9 Oct, document dated 10 Oct.</li>
+  <li><b>Back-dated MC documents.</b> MC numbers documents in the order they are posted, so a document numbered TM2610-01749 is posted after TM2610-01700. For each document, the dates of the documents numbered close to it (±80) show roughly when it was posted; if its own date is 3 or more days earlier, it was posted late and dated back. A second sign is kept by the app at each upload: a line that appears with a date that earlier uploads already covered (Data checks → MC changes, "BACK-DATED").</li>
+  <li><b>Count swings.</b> The same short-then-over (or over-then-short) shape with no MC movement on either day: a miscount, a misread line on the scan, or the item counted on another line. Check both days' sheets under Count scans.</li>
+  <li><b>Excluded MC documents.</b> Documents listed in masters.xlsx → ExcludeDocs are left out of expected stock on purpose, with the reason recorded there. For each line the app checks whether it equals the receiving bar's opening count – the sign that the stock was already in the opening count (the opening split TM2610-00260).</li>
+</ol>
+<p class="muted">KES = the smaller of the two swings × the selling price used in the Unit summary. "From" lets you skip days whose counts are known to be unreliable.</p>
+</details>
+
+<h2>1. Timing swings ({{ r.timing|length }})</h2>
+{{ tbl(r.timing.rename(columns={'code':'MC Article No','first_day':'1st day','next_day':'next day','variance_1':'variance 1st day','variance_2':'variance next day','left_after_both':'left after both','btl_eq':'btl eq.','kes_moved':'KES moved','mc_documents':'MC documents','likely_cause':'likely cause'}) if r.timing|length else none,
+       fmt={'KES moved':'kes0'}, signed=['variance 1st day','variance next day','left after both'], wide=['MC documents','likely cause'], mid=['article'], filter=True, height=480, empty='No timing swings.') }}
+
+<h2>2. Back-dated MC documents ({{ r.backdated|length }})</h2>
+{{ tbl(r.backdated, wide=['articles (qty)'], filter=True, height=380, empty='No back-dated documents found.') }}
+
+<h2>3. Count swings with no MC document ({{ r.counting|length }})</h2>
+{{ tbl(r.counting.rename(columns={'code':'MC Article No','first_day':'1st day','next_day':'next day','variance_1':'variance 1st day','variance_2':'variance next day','left_after_both':'left after both','btl_eq':'btl eq.','kes_moved':'KES moved','likely_cause':'likely cause'}) if r.counting|length else none,
+       fmt={'KES moved':'kes0'}, signed=['variance 1st day','variance next day','left after both'], wide=['likely cause'], mid=['article'], filter=True, height=480, empty='No count swings.') }}
+
+<h2>4. Excluded MC documents</h2>
+{{ tbl(ex_sum, empty='No document is excluded.') }}
+{% if r.excluded|length %}<details class="box"><summary>Every excluded line ({{ r.excluded|length }})</summary>{{ tbl(r.excluded, filter=True, height=420) }}</details>{% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+# Packages for shared hosting (cPanel "Setup Python App"): pip install -r requirements-server.txt
+# Every package here is pure Python or has ready-made Linux wheels – nothing has to be compiled on the server.
+# If pypdfium2 fails to install on an old server, delete its line and install again: pypdf takes over (see HOSTING.md).
+pandas>=2.0
+openpyxl>=3.1
+xlrd>=2.0
+xlsxwriter>=3.0
+flask>=3.0
+python-dotenv>=1.0
+markdown>=3.5
+cloudinary>=1.40
+pillow>=10.0
+pypdfium2>=4.0
+pypdf>=4.0
+anthropic>=0.40
+tabulate>=0.9
+PyMySQL>=1.1

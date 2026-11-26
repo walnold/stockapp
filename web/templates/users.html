@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% block content %}
+<h1>Users</h1>
+<h2>Password reset</h2>
+{% if not mail_ready %}<p class="muted">E-mail is not set up on the server (MAIL_SERVER in .env), so reset links cannot be e-mailed: users who forget their password appear below as requests, and you give them a temporary password.</p>{% endif %}
+{% if temp_pw %}<div class="note">Temporary password for <b>{{ temp_pw[0] }}</b>: <code style="font-size:16px">{{ temp_pw[1] }}</code><br>Give it to the user in person or by phone. They must choose their own password when they log in. It is shown only once.
+<form method="post" class="inline"><input type="hidden" name="action" value="hidepw"><button>Done – hide it</button></form></div>{% endif %}
+{% if rq|length %}<div class="note warn">{{ rq|length }} open request(s) from the login screen:</div>
+{% for r in rq.itertuples() %}<div class="row card" style="margin:6px 0"><div style="flex:1"><b>{{ r.username }}</b> ({{ r.full_name or '?' }}, {{ r.role or 'unknown user' }}{% if r.restaurant %}, {{ r.restaurant }}{% endif %}{% if r.email %}, {{ r.email }}{% endif %}) – {{ r.requested }}{% if r.note %}<br><i>{{ r.note }}</i>{% endif %}</div>
+<form method="post" class="inline"><input type="hidden" name="username" value="{{ r.username }}"><input type="hidden" name="rid" value="{{ r.id }}">
+{% if mail_ready and r.email %}<button name="action" value="email_link">E-mail a reset link</button>{% endif %}
+<button name="action" value="reset" {% if not r.role %}disabled{% endif %}>Give temporary password</button><button name="action" value="dismiss">Dismiss</button></form></div>{% endfor %}
+{% else %}<p class="muted">No open reset requests.</p>{% endif %}
+{% if others %}<form method="post" class="row"><label>Reset the password of <select name="username">{% for u in others %}<option>{{ u }}</option>{% endfor %}</select></label>
+{% if mail_ready %}<button name="action" value="email_link">E-mail a reset link</button>{% endif %}
+<button name="action" value="reset_any">Give temporary password</button></form>{% endif %}
+<h2>Users</h2>
+{{ tbl(vis.rename(columns={'first_name': 'first name', 'second_name': 'second name', 'payroll_no': 'payroll no', 'last_login': 'last login'}), filter=True) }}
+<div class="grid g2" style="margin-top:14px">
+<form method="post" class="card form">
+  <h3>Add a user</h3><input type="hidden" name="action" value="add">
+  <label>User name (for logging in) <input name="u" required pattern="[a-z0-9][a-z0-9._\-]{1,63}" title="lower-case letters, digits, . _ or -, no spaces" placeholder="e.g. wkamau"></label>
+  <div class="grid g2"><label>First name <input name="first" required></label><label>Second name <input name="second" required></label></div>
+  <div class="grid g2"><label>Payroll number <input name="payroll"></label><label>E-mail <input name="email" type="email" placeholder="for password reset links"></label></div>
+  <label>Role <select name="role">{% for r in roles %}<option {% if r=='controller' %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+  <small>admin: manages users and bars (of their restaurant, or all restaurants if no restaurant); controller: uploads, items and recipes; viewer: read only</small>
+  {% if main %}<label>Restaurant <select name="rest">{% for r in rest_opts %}<option>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+  <label>Bars (controllers and viewers) <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+  {% if mail_ready %}<label class="inline"><input type="checkbox" name="invite" value="1" onchange="this.form.p.required=!this.checked; this.form.p.disabled=this.checked"> E-mail the user a link to choose their own password (no temporary password needed)</label>{% endif %}
+  <label>Temporary password (8+ characters) – the user changes it at first login <input type="password" name="p" required minlength="8" autocomplete="new-password"></label>
+  <button class="primary">Add user</button>
+  <small class="muted">Users can also be added on the server: <code>python manage.py user add</code></small>
+</form>
+<div class="card">
+  <h3>Change a user</h3>
+  {% if cur %}
+  <form method="get" class="row"><label>User <select name="u" onchange="this.form.submit()">{% for u in others %}<option {% if u==cur.username %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label></form>
+  <form method="post" class="form" style="margin-top:8px"><input type="hidden" name="action" value="change"><input type="hidden" name="username" value="{{ cur.username }}">
+    <div class="grid g2"><label>First name <input name="first" value="{{ cur.first_name or '' }}"></label><label>Second name <input name="second" value="{{ cur.second_name or '' }}"></label></div>
+    <div class="grid g2"><label>Payroll number <input name="payroll" value="{{ cur.payroll_no or '' }}"></label><label>E-mail <input name="email" type="email" value="{{ cur.email or '' }}"></label></div>
+    <label>Role <select name="role">{% for r in roles %}<option {% if r==cur.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
+    {% if main %}<label>Restaurant <select name="rest">{% for r in rest_opts %}<option {% if r==(cur.restaurant or '') or (not cur.restaurant and r.startswith('(none')) %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Bars <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}" {% if b.bar_key in cur_bars %}selected{% endif %}>{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+    <label>Status <select name="status"><option {% if cur.active %}selected{% endif %}>active</option><option {% if not cur.active %}selected{% endif %}>inactive</option></select></label>
+    <label>New password (leave blank to keep) <input type="password" name="p" autocomplete="new-password"></label>
+    <button class="primary">Apply</button>
+  </form>
+  {% else %}<p class="muted">No other users yet.</p>{% endif %}
+</div></div>
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<h1>Reading the scan</h1>
+<div class="card" data-job="{{ jid }}" data-step="{{ url_for('scan_step_view', jid=jid) }}" data-next="{{ url_for('scan_review') }}">
+  <p class="ptext">{% if j.done %}Continuing after page {{ j.done }} of {{ j.total }}…{% else %}Preparing the pages…{% endif %}</p><div class="progress"><div style="width:{{ (100 * (j.done or 0) / (j.total or 1))|round }}%"></div></div>
+  <p class="muted">Each page takes about 20–40 seconds and is read in small steps, so a slow connection or a server restart does not lose
+    the work: keep this page open. If you close it, come back from <b>Upload</b> → <i>Continue reading</i> and it carries on from the last page done.</p>
+  <p class="retry" hidden><button type="button" class="primary">Try again</button></p>
+</div>
+<p><a href="{{ url_for('upload') }}">Back to Upload</a></p>
+{% endblock %}

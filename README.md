@@ -1,0 +1,251 @@
+# &nbsp;Bar stock control – web app
+
+A Flask web app for the daily bar stock check of any number of restaurants or units and their bars.
+**On a PC:** start it with **run\_web.bat** (or `python run_web.py`); it opens [http\://localhost:8501](http://localhost:8501).
+**On shared hosting (cPanel):** see **HOSTING.md** – `passenger_wsgi.py` is the entry point. Other WSGI servers: `wsgi:app`.
+
+Settings and keys live in **.env** (copy `.env.example`; every setting is explained there): the database (`DATABASE_URL` for
+MariaDB / MySQL, otherwise SQLite `data/stock.db`), e-mail for password reset links (`MAIL_*`), `ANTHROPIC_API_KEY`,
+`CLOUDINARY_URL`, `STOCK_HOST`, `STOCK_PORT`. `python manage.py check` shows what works.
+
+Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Items & recipes · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
+
+The examples below use a restaurant with code `ABC` and the bars *Main Bar* and *Pool Bar* (bar keys `ABC-Main Bar`,
+`ABC-Pool Bar`), and the user `jsmith`. Use your own codes, bar keys and user names – `python manage.py user list` shows them.
+
+---
+
+# Daily bar stock – workflow and app
+
+One tool for the daily stock check of each bar. Every day you load three files; the tool keeps the whole month, works out expected stock and the variance for each day, writes observations, lets you add your own notes, and produces an Excel report.
+
+```
+Expected stock (end of day) = opening count + MC movements to date − POS usage to date
+Variance (cumulative)       = physical count − expected stock
+Day variance                = change in the variance since the previous counted day
+```
+
+POS usage includes cocktail ingredients (from the recipes) and staff drinks. Quantities are in MC units (spirits in tots, beer and minerals in bottles, wine in bottles, draught in MC glasses/litres); summaries are in bottle equivalents (25 tots \= one 750ml bottle, 23 for 700ml, 33 for 1L).
+
+## MC movements – checking that every line is used
+
+**Month to date view.** *Day variance* opens on **Month to date**: opening \+ MC in − MC out − MC usage − POS sold \= expected, with every MC document listed beside the article. *This day only* shows just the day's movements (Expected is always month to date). The Excel report has the same table as **Article summary (MTD)**, plus **MC lines used** (every MC line in the figures). *Article history* lists the MC documents for the chosen article.
+
+**MC file check.** Each MC upload is checked line by line. Nothing is dropped silently. These problems are corrected or reported:
+
+- **dates with day and month swapped.** Excel on a month-first PC can turn 03-10-2026 into 10 March. The document number (e.g. TM**2610**\-… \= October 2026\) shows the real month, so the date is corrected.
+- blank dates (taken from the line above in the same document) and blank article numbers (matched by name).
+- movement types spelled differently (e.g. "Transfer From"). Unknown types are kept but listed as **NOT used**.
+- TRTO or usage lines with a positive quantity (taken as stock leaving).
+- articles that are not in ArticleMaster.
+
+The results show after **Load**, under *Data checks → MC file check*, and on the **MC file check** sheet of the report.
+
+**Checking one article from the command line** (reads the file without loading it):
+
+```
+python -m klg_daily mccheck --user jsmith --bar "ABC-Main Bar" --mc main_bar_mtd.xlsm --find "<article name>"
+```
+
+This lists every line in the file for that article, what was corrected and what is already loaded for the bar.
+
+## Forgotten password (in the app)
+
+**With e-mail set up (`MAIL_SERVER` in .env) and an e-mail address on the user:**
+
+1. On the login screen, open **Forgot password?**, enter your user name or e-mail address and press **E-mail me a reset link**.
+2. The e-mail explains the steps and holds a link that works **once** and expires after `PASSWORD_RESET_MINUTES` (60).
+3. Open the link, type the new password twice, **Save the new password**, then log in. Older links stop working as soon as the password changes.
+
+The login screen shows the same message whether or not the account exists, and sends at most one e-mail every two minutes per user.
+
+**Without e-mail (or for a user with no e-mail address)** the request goes to the administrators: admins see a badge in the sidebar; under **Users → Password reset** they press **Give temporary password** (shown once – give it to the user in person or by phone) or, when e-mail works, **E-mail a reset link**. The user must choose their own password at the next login. Restaurant admins handle their own restaurant's users; the main admin handles everyone. Requests, links sent, resets and changes are in the audit log. If there is no other admin, use the terminal (below).
+
+## Possible explanations
+
+On the **Summary** page every variance of 1 bottle equivalent or more is tested against known sources and given a likely cause, a confidence, the evidence and what to check: MC receipt not at the bar · receipt posted before / after the goods arrived · moved between bars (the opposite variance at another bar of the same restaurant) · stock left without a sale or transfer · blank line on today's or the previous count · counting error (reverses on the next count) · count far from expected (misread / shifted line) · whole bottles · matches an MC document · cocktail recipe · POS item not mapped · keg not read · short against sales (over-pouring, unrung sales). They are pointers on where to look, not conclusions. They are also in the Excel report (sheet *Possible explanations*).
+
+## Ask about this report (read only)
+
+Also on the **Summary** page: type a question such as *What were the biggest shortages today?*, *Why is this gin short?*, *Show this beer for the week* or *Which MC documents moved this article?*. With an Anthropic API key (`ANTHROPIC_API_KEY`, the same as for the scan reading) Claude answers by looking up the figures; it can only read – there is no way for it to change, upload or delete anything. Without a key a simple built-in reader answers the common questions. Questions are recorded in the audit log. The model can be set with `STOCK_AI_MODEL`.
+
+## Users from the terminal (new users, forgotten passwords, new admins)
+
+Users are added only by an admin (Users page) or on the server's terminal – there is no self sign-up. Each user has a
+user name, **first name, second name, payroll number, e-mail** and a **role**. In the app folder (on cPanel: Terminal,
+after the `source …/activate` command from Setup Python App) – no login needed:
+
+```
+python manage.py user list                                      (users, restaurants and bars)
+python manage.py user add admin1 --first Alex --second Mwangi --payroll P0001 --email admin1@yourcompany.co.ke --role admin
+                                                                (new MAIN admin – all restaurants)
+python manage.py user add abcadmin --first Grace --second Otieno --role admin --restaurant ABC     (RESTAURANT admin)
+python manage.py user add jsmith --first Jane --second Smith --payroll P0123 --email jsmith@yourcompany.co.ke --role controller --restaurant ABC --bars "ABC-Main Bar,ABC-Pool Bar" [--invite]
+python manage.py user edit jsmith --payroll P0124 --email jane.smith@yourcompany.co.ke [--role viewer] [--inactive]
+python manage.py user reset jsmith                              (type a new password; reactivates the user)
+python manage.py user reset-link jsmith                         (e-mail a reset link; needs STOCK_BASE_URL)
+```
+
+`--invite` e-mails the new user a link (valid `ACCOUNT_LINK_HOURS`, 72) to choose their own password instead of typing
+one. Typed passwords are asked twice and not shown. Every action is written to the audit log as user `terminal`.
+The older `python reset_password.py list | reset | admin | user …` commands still work. Anyone who can run these already
+controls the server, which is why the app folder and the data folder must be reachable only by the stock team.
+
+## Restaurants, bars and who can see what
+
+The app holds any number of **restaurants** (or units), each with its own **bars**. Pick the restaurant and bar in the sidebar; you only see the ones you are allowed to.
+
+| User | Sees / can do |
+| :---- | :---- |
+| **Main admin** (admin with no restaurant) | every restaurant and bar; creates restaurants and bars; manages all users; full audit log |
+| **Restaurant admin** (admin linked to one restaurant) | all bars of that restaurant; adds or closes its bars; manages its users; audit log of that restaurant only |
+| **Controller** | uploads, counts, notes – only on the bars assigned to them |
+| **Viewer** | read only – only on the bars assigned to them |
+
+The **Audit log**, **Users** and **Restaurants & bars** pages are shown to admins only.
+
+* *Restaurants & bars* page: the main admin adds a restaurant with its bars in one step (e.g. code `ABC`, name `ABC Restaurant`, bars `Main Bar, Pool Bar`); restaurant admins add bars to their own restaurant. Each bar has a type – *Standard*, *Event* (outside catering: no opening stock, works only when there are events) or *Warehouse* (opening stock and MC movements, no POS sales). A bar can be closed (hidden) and reopened – its data is kept.
+* *Users* page: create a user, choose role, restaurant and bars; change details, role, bars, status or password later.
+* Each restaurant uses `data/masters.xlsx` unless it has its own `data/masters_<CODE>.xlsx` (own articles, POS map, recipes) – e.g. `data/masters_ABC.xlsx`.
+* A new database starts with one sample restaurant (code `KLG`, bars *Main*, *Garden*, *Outside Catering*), kept so that databases from the first version open unchanged. A new unit closes those bars on the *Restaurants & bars* page and adds its own restaurant.
+* Command line: `bars` (your bars), `addrestaurant --code ABC --name "ABC Restaurant" --bars "Main Bar,Pool Bar"`, `addbar --restaurant ABC --name "Terrace"`, `adduser ... --restaurant ABC --bars "ABC-Main Bar"`, `assign --new-user jsmith --bars "ABC-Pool Bar"`. Bars are addressed as `<CODE>-<bar name>`, e.g. `--bar "ABC-Pool Bar"`.
+
+## Users, roles and the audit trail
+
+**First run:** the app asks you to create the administrator (user name, first and second name, payroll number, e-mail, password of 8+ characters) – or create it on the server with `python manage.py user add … --role admin`. After that everyone logs in with their own account (user name or e-mail address). Passwords are stored only as salted hashes; reset links only as hashes of the link.
+
+| Role | Can |
+| :---- | :---- |
+| **admin** | everything, plus users, restaurants/bars and the audit log (main admin: all restaurants; restaurant admin: own restaurant) |
+| **controller** | upload counts / MC / POS, re-upload, clear a day, start a new month, write and edit notes – on assigned bars |
+| **viewer** | view summaries, variances, trends and notes; download reports – on assigned bars |
+
+**Audit log**: every login and failed login, upload, **re-upload**, clear, new-month opening, note added / edited / deleted, report downloaded, user created or changed and denied action – with the user, date and time, bar, trading day, file name, the file's SHA-256 fingerprint (proves which exact file was used), lines loaded and lines replaced. Filter by user, bar and date, and download it as CSV.
+
+**History** (on the *Audit log* page): nothing is deleted without a copy. When a count, POS report or MC lines are replaced or cleared, or a note is edited or deleted, the previous data is saved with who did it and when, and can be displayed again.
+
+Users see their details and change their own password under **My account** (sidebar). On the command line every command needs `--user`; the password is asked for (or read from the `STOCK_PASSWORD` environment variable).
+
+Protect the data: the database (MariaDB / MySQL, or `data/stock.db`) holds the data and the audit trail – keep it where only the stock team can reach it, and back it up.
+
+## Count sheets: the second column (CANS / BOTTLES)
+
+Beers are often written in the second column of the sheet (headed TOTS/CANS or BOTTLES). By default the reader counts a second-column figure as the **printed article** (e.g. a lager written 1+8 \= 9 bottles of that lager), for bars that do not stock canned beer. If the main column of the same line also has a figure, the second-column figure is **not added**: it is flagged for you to check, because it is usually the same handwriting read twice. If a sheet really lists cans, choose "cans" under the review table. Each line is then counted on the can article whose name matches exactly (e.g. *&lt;Lager&gt;* -> *&lt;Lager&gt; Can 500ml*); the reader does not guess from the first word.
+
+**Fixing counts already saved:** *Upload → Re-read saved scans with the current rules* re-calculates every kept scan of the bar and lists what would change. Press the button to replace the stored counts. The old counts stay in the history and the change is in the audit log. From the command line: `python -m klg_daily ocrfix --user jsmith --bar "ABC-Main Bar" [--date 2026-10-02] [--save]`
+
+## Reading handwritten count sheets (OCR)
+
+In **Upload → Count sheet from a scan**, upload the scanned PDF (or phone photos) of the count sheet:
+
+1. **Read the sheet with AI** – each page is read by Claude (Anthropic API). Every printed line with handwriting is transcribed *as written* (e.g. `6x5+3+12`, `25+1`, `(4)` for an open bottle); crossed-out figures are left out and noted; a column whose header is changed to **CANS** in pen is read as cans and posted to the can articles.
+2. The app **calculates** each line, matches the printed name to the MC article (masters → CountNames) and converts units (wine glasses ÷ 5 etc.).
+3. **Review** – the lines are shown next to the page images; lines that need a look are highlighted (low confidence, crossed-out figures, unreadable working, names not matched). Correct the *working*, add missed lines, then **Save as the Daily / Opening / Spot count**. You can also download the dataset as Excel.
+4. The audit log records who read and saved it, the file fingerprint, how many lines the reviewer corrected and how many were flagged; the dataset (lines as first read, as saved, and calculated) is kept in `data/ocr/`.
+
+**API key:** set `ANTHROPIC_API_KEY` in .env (or paste the key into the box on the screen; it is kept only until that reading ends).
+
+**On a web server** the sheet is read in small steps (prepare page *n*, read page *n*), one request each, driven by the progress page – so the host's request time limit and process restarts do not lose the work. If the page is closed, *Upload → Continue reading* carries on from the last page done. A page the AI cannot read after three tries is flagged for you to type in. If the server cannot install `pypdfium2`, PDF pages are sent to the AI as PDF instead of images (`pypdf`). See HOSTING.md → *Reading scans with AI on shared hosting*. The model can be changed with `STOCK_OCR_MODEL`. Without a key, **Enter the counts by hand** opens the same form with every printed line – type the working as written and the app does the sums and mapping.
+
+Handwriting reading is not perfect – always check the highlighted lines against the page before saving.
+
+Command line: `python -m klg_daily ocr --user jsmith --bar "ABC-Main Bar" --date 2026-10-06 --scan sheet.pdf` writes the dataset to `reports/` for review (`--save` also saves it as the count).
+
+## Tracking across months
+
+* Each month is calculated from its own opening stock. If no opening count has been loaded for a month, the app uses the **last closing count of the previous month automatically** (shown on the Summary as "carried forward automatically"), so tracking continues without a break. Saving it explicitly (*Start a new month*) records it in the audit log.
+* **Trend** page: choose a period of any length – variance per month with a running total, the day-by-day variance across the whole period, each article's variance month by month, and one article's expected vs counted stock over the period. Command line: `python -m klg_daily trend --user jsmith --bar "ABC-Main Bar" --from 2026-10-01 --date 2026-12-31`.
+
+## Starting the app
+
+On a PC: double-click `run_web.bat` (or `python run_web.py`); it opens http://localhost:8501. On a server: see HOSTING.md.
+
+## Install (once, on a PC)
+
+1. Install Python 3.10+ (python.org, tick "Add to PATH").
+2. In this folder: `pip install -r requirements.txt`
+
+## Daily routine (about 10 minutes per bar)
+
+| Step | File | Notes |
+| :---- | :---- | :---- |
+| 1 | **Stock count** of the trading day (close) | The sample count sheet in `templates/` (type the Qty column), *or* the bar's own daily stock-take template (.xls with sheets 1st…31st – the right day's sheet is read automatically, column C.Stock), *or* any sheet with Article and Qty columns. |
+| 2 | **MC movement export – month to date** | The "Data" sheet export as it comes from MC, for that bar's cost centre. Re-loading replaces the dates in the file; changed, removed and back-dated lines are logged. |
+| 3 | **POS sales report – month to date, end of day** | Symphony report as at the close of the trading day. The tool works out each day's sales from the difference with the previous day's report. |
+
+Then read the **Summary** and **Observations**, follow up, and write **Notes**.
+
+### With the app (recommended)
+
+1. **Sidebar** – choose the restaurant, the bar and the trading day.
+2. **Upload** – choose the three files, the count type (Daily; Opening on the 1st; Spot for a check count), press **Load**.
+3. **Summary** – day and month-to-date variance, by overgroup, by day, and the automatic observations. Download the Excel report.
+4. **Day variance** – every article for the day, largest shortages first.
+5. **Article history** – one article day by day (expected vs count) with its notes.
+6. **Notes** – write what was found (whole bar or one article). Notes are kept and appear in the report.
+7. **Data checks** – MC lines changed/back-dated between uploads; POS items without a map or recipe.
+
+### From the command line
+
+```
+python -m klg_daily opening --user jsmith --bar "ABC-Main Bar" --date 2026-10-01 --count opening.xlsx
+python -m klg_daily daily   --user jsmith --bar "ABC-Main Bar" --date 2026-10-06 --mc mc_mtd.xlsm --pos pos_6th_eod.xlsx --count count_6th.xlsx
+python -m klg_daily note    --user jsmith --bar "ABC-Main Bar" --date 2026-10-06 --article 2150013 --text "Delivery arrived on the 6th"
+python -m klg_daily report  --user jsmith --bar "ABC-Main Bar" --date 2026-10-06
+```
+
+Reports are written to `reports/<bar>_<date>.xlsx`.
+
+## Re-uploading or clearing a day
+
+* The **Upload** page first shows what is already loaded for the selected bar and day (count, POS, MC lines, notes).
+* Uploading the same kind of document again for that day **replaces** it: the old lines are deleted and the new ones saved, and the message says how many lines were replaced. The upload log records it.
+  - Count: replaces that day's count of the same type (Daily, Spot or Opening).
+  - POS: replaces that day's sales report. Because each day's sales \= that day's report − the previous day's report, the next day's sales are recalculated automatically as well.
+  - MC: the month-to-date export replaces every MC line for the dates it covers; changed, removed and back-dated lines are logged.
+* **Clear something for this day** removes a count, the POS report, the MC lines dated that day, or the notes, without uploading a replacement (tick the confirmation box first). Command line: `python -m klg_daily clear --user jsmith --bar "ABC-Main Bar" --date 2026-10-05 --what "Count – Daily"`.
+* `python -m klg_daily status --user jsmith --bar "ABC-Main Bar" --date 2026-10-05` lists what is loaded for a day.
+
+## Starting a new month
+
+1. **Opening stock** \= the closing count of the last day of the previous month. In *Upload → Start a new month*, press **"Use the &lt;date&gt; closing count as the 1st opening"**, or upload a separate opening count with type **Opening**
+   (command line: `python -m klg_daily newmonth --user jsmith --bar "ABC-Main Bar" --date 2026-11-01`).
+2. **MC**: from the 1st, upload the new month's month-to-date export. Each month is calculated on its own dates, so last month's lines are not affected.
+3. **POS**: the first report of the month (as at the end of the 1st) is the 1st's sales; from then on each day's sales are the difference between consecutive reports of the same month.
+4. Everything stays in the same database; pick any earlier date to see that month again.
+
+## Month-to-date sales reports
+
+* Upload the Symphony report **as at the close of the trading day**, month to date, and choose *Month to date*. The app works out the day's sales by subtracting the previous day's report.
+* If only a **single day's** report is available, choose *This day only*; the app uses it as that day's sales and keeps the month-to-date total running.
+* Checks on upload:
+  - total sales lower than the previous day's report → it is probably a single-day report or the wrong date;
+  - items whose month-to-date quantity went down → voids, or a report for a shorter period;
+  - total higher than a later day's report → the date is probably wrong;
+  - a gap of one or more days → those days' sales are booked on the day of this report;
+  - the first report of the month on a date after the 1st → all sales since the 1st are booked on that day.
+* Re-uploading a day's report replaces it, and the following day's sales are recalculated automatically.
+
+## Automatic observations
+
+Headline; largest shortages and overs; **receipt not at bar** (MC received but the count did not move); **stock fell with no sales**; **recurring** (same direction on consecutive counts); **swing** (over one day, short the next – recount); **sold beyond record** (sales without stock on record – receipt missing or posted late); **not counted** (stock expected but no count); unmapped POS items.
+
+Blank lines on a count are read as zero only for articles the bar counts (counted at opening or on any day of the month). Articles never counted (e.g. kegs without readings) are reported as *not counted*, not as a loss.
+
+## Maintaining the master data – `data/masters.xlsx`
+
+* **ArticleMaster** – MC articles; *Report As* adds one MC code into another (e.g. a DO NOT USE code MC still uses).
+* **POSMap** – POS name → MC article and quantity per item sold (MC units). The POS sales code and the word "Kiss" are removed before matching.
+* **Recipes / RecipeAliases** – cocktail ingredients per serve.
+* **CountNames** – every name written on count sheets and bar templates → MC article (and conversion, e.g. wine glasses ÷ 5).
+* **POSConfig** – how the Symphony report is read.
+* **ExcludeDocs** – MC documents left out of the calculation (e.g. an opening transfer between two bars that would otherwise be counted twice). Their lines stay in the database and appear on the report's *Excluded MC lines* sheet.
+
+When the app reports an unmatched count name or POS item, add it here (or under *Items & recipes*) and reload. A restaurant with its own articles uses `data/masters_<CODE>.xlsx`.
+
+## Files
+
+* `data/stock.db` – all loaded data and notes when SQLite is used (with `DATABASE_URL` the data is in MariaDB / MySQL instead). Back it up weekly.
+* `data/masters.xlsx` (and `data/masters_<CODE>.xlsx`) – articles, POS map, recipes, count-sheet names.
+* `manage.py` – server tasks (users, database check and copy, e-mail test, Cloudinary retry, clean-up). `passenger_wsgi.py` / `wsgi.py` – entry points for hosting.
+* `reports/` – Excel reports. `templates/` – the sample count sheet.

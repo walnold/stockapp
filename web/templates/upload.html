@@ -1,0 +1,85 @@
+{% extends "base.html" %}{% block content %}
+<h1>Upload – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
+{% if have|length %}
+<div class="note">Already loaded for this day – loading the same document again <b>replaces</b> it (the old lines are kept in the history):</div>
+{{ tbl(have) }}
+{% endif %}
+<form method="post" action="{{ url_for('upload_files') }}" enctype="multipart/form-data" class="card" style="margin-top:12px">
+  <div class="grid g3">
+    <div class="form">
+      <label>Stock count (count sheet, bar daily template or Article/Qty sheet)<input type="file" name="count" accept=".xlsx,.xls,.xlsm"></label>
+      <label>Count type
+        <select name="kind"><option>Daily</option><option>Opening</option><option>Spot</option></select></label>
+      <small>Daily = closing count of this day. Opening = month opening (saved on the 1st). Spot = check count of a few items.</small>
+      <label style="margin-top:8px">Template column (bar daily template only)
+        <select name="column"><option value="close">close – C.Stock (Actual)</option><option value="open">open – O. Stock</option></select></label>
+      {% if sel.kind == 'Event' %}<p class="muted">Outside catering: count the stock as it goes out to the event (Spot or Daily on the event day) and the closing stock immediately after the event (Daily). There is no opening stock at the start of the month.</p>{% endif %}
+    </div>
+    <div class="form">
+      <label>MC movement export – month to date<input type="file" name="mc" accept=".xlsx,.xls,.xlsm"></label>
+      <small>Lines for the dates in the file replace what was loaded for those dates; changed, removed and back-dated lines are logged. An older export never removes lines.</small>
+    </div>
+    <div class="form">
+      {% if sel.kind == 'Warehouse' %}
+        <div class="note">Virtual warehouse – no POS sales. Expected stock = opening + MC movements.</div>
+      {% else %}
+      <label>POS sales report{% if sel.kind=='Event' %} (event sales){% endif %}<input type="file" name="pos" accept=".xlsx,.xls"></label>
+      <label>POS report covers</label>
+      <label class="inline"><input type="radio" name="basis" value="MTD" checked> Month to date (as at end of this day)</label><br>
+      <label class="inline"><input type="radio" name="basis" value="DAY"> This day only</label>
+      {% endif %}
+    </div>
+  </div>
+  <button class="primary">Load</button>
+</form>
+{% if mc_issues is not none and mc_issues|length %}<h3>MC file check – latest upload</h3>{{ tbl(mc_issues.drop(columns=['bar']), wide=['issue','action']) }}{% endif %}
+
+<h2>Count sheet from a scan (PDF or photo)</h2>
+<p class="muted">The handwritten count is read line by line, the working (e.g. 6x5+3+12) is calculated, names are matched to MC articles and units converted.
+Check the lines against the page images, correct anything, then save it as the day's count. The scan is kept{% if cloud_ready %} and uploaded to Cloudinary{% endif %} – see <a href="{{ url_for('scans') }}">Count scans</a>.</p>
+{% if work %}
+<div class="note warn">A scan is waiting for review: <b>{{ work.file }}</b> ({{ work.kind }}, {{ work.bar }}, {{ work.day }}).
+  {% if work.rows is not none %}<a class="btn primary" href="{{ url_for('scan_review') }}">Continue the review</a>
+  {% elif work.jid %}It is not fully read yet. <a class="btn primary" href="{{ url_for('scan_progress', jid=work.jid) }}">Continue reading</a> (carries on from the last page done){% else %}It is still being read, or the reading stopped – start again below.{% endif %}</div>
+{% endif %}
+<form method="post" action="{{ url_for('upload_scan') }}" enctype="multipart/form-data" class="card">
+  <div class="grid g4 form">
+    <label>Scanned count sheet<input type="file" name="scan" accept=".pdf,.png,.jpg,.jpeg,.webp" required></label>
+    <label>Save as<select name="kind"><option>Daily</option><option>Opening</option><option>Spot</option></select></label>
+    <label>Anthropic API key {% if has_key %}<small>(set in .env – leave blank)</small>{% else %}<small>(not in .env)</small>{% endif %}
+      <input type="password" name="key" autocomplete="off"></label>
+    <div></div>
+  </div>
+  <button class="primary" name="mode" value="ai">Read the sheet with AI</button>
+  <button name="mode" value="manual">Enter the counts by hand</button>
+</form>
+
+{% if kept|length %}
+<details class="box" id="reread" {% if reread %}open{% endif %}><summary>Re-read saved scans with the current rules ({{ kept|length }} kept for {{ sel.bar_label }})</summary>
+  <p class="muted">Each scan you saved is kept with the lines you reviewed. This re-calculates them with the current reading rules (e.g. beers written in the CANS/BOTTLES column, corrected count-sheet names) and shows what would change in the stored count. Replacing keeps the old count in the history and is logged.</p>
+  <form method="post" action="{{ url_for('upload_reread') }}" class="row">
+    <label>Second column figures are <select name="second"><option value="bottles" {% if reread and reread.second=='bottles' %}selected{% endif %}>bottles (printed article)</option><option value="cans" {% if reread and reread.second=='cans' %}selected{% endif %}>cans</option></select></label>
+    <button name="action" value="check">Check the saved scans</button>
+    {% if reread and reread['items'] %}<button class="primary" name="action" value="replace">Replace {{ reread['items']|length }} stored count(s) with the re-read figures</button>{% endif %}
+  </form>
+  {% if reread %}{% for it in reread['items'] %}<h3>{{ it.date }} – {{ it.kind }}: {{ it.rows|length }} line(s) would change</h3>{{ tbl(it.rows) }}{% endfor %}{% endif %}
+</details>
+{% endif %}
+
+{% if can('clear') %}
+<details class="box"><summary>Clear something for this day (without uploading a replacement)</summary>
+  <form method="post" action="{{ url_for('upload_clear') }}" class="row">
+    <label>What to clear <select name="what">{% for o in ['Count – Daily','Count – Spot','Count – Opening','POS','MC','Notes'] %}<option>{{ o }}</option>{% endfor %}</select></label>
+    <label class="inline"><input type="checkbox" name="sure" value="1"> Yes, clear it for {{ sel.bar }} on {{ sel.day }} (Opening: the 1st)</label>
+    <button class="danger">Clear</button>
+  </form>
+  <small>MC clears only the MC lines dated this day; re-uploading the MC month-to-date file restores them.</small>
+</details>
+{% endif %}
+<details class="box"><summary>Start a new month</summary>
+  {% if sel.kind == 'Event' %}<p class="muted">Outside catering starts each month with no opening stock – nothing to carry forward. If stock really is held over, upload it as an Opening count.</p>{% endif %}
+  <p>The opening stock for <b>{{ ms.strftime('%B %Y') }}</b> is the closing count of the last day of the previous month. If no opening is loaded, the app uses that closing count automatically; you can also save it explicitly here, or upload a count with type <b>Opening</b>.</p>
+  {% if last_close %}<form method="post" action="{{ url_for('upload_newmonth') }}"><button>Use the {{ last_close }} closing count as the {{ ms.strftime('%d %b %Y') }} opening</button></form>
+  {% else %}<p class="muted">No daily count from an earlier date in the database yet.</p>{% endif %}
+</details>
+{% endblock %}

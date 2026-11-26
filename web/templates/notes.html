@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block content %}
+<h1>Notes – {{ sel.bar_label }}</h1>
+{% if can('note') %}
+<form method="post" class="card form">
+  <p>Write what was found when following up – stored with the bar, day ({{ sel.day }}), article (optional) and your name.</p>
+  <input type="hidden" name="action" value="add">
+  <label>Article (optional) <select name="code"><option value="">(whole bar)</option>{% for r in arts.itertuples() %}<option value="{{ r.code }}">{{ r.article }}</option>{% endfor %}</select></label>
+  <label>Note <textarea name="text" required></textarea></label>
+  <button class="primary">Save note</button>
+</form>
+{% endif %}
+<h2>All notes for this bar</h2>
+{{ tbl(nts, wide=['text'], filter=True) }}
+{% if can('note') and nts|length %}
+<details class="box"><summary>Edit or delete a note (the previous text is kept in the history)</summary>
+{% for r in nts.itertuples() %}{% if r.author==me.username or me.role=='admin' %}
+<form method="post" class="row" style="margin:8px 0;align-items:flex-start">
+  <input type="hidden" name="id" value="{{ r.id }}">
+  <div style="width:150px"><b>#{{ r.id }}</b> {{ r.date }}<br><small>{{ r.article }} · {{ r.author }}</small></div>
+  <textarea name="text" style="flex:1;min-height:50px">{{ r.text }}</textarea>
+  <button name="action" value="edit">Save</button><button class="danger" name="action" value="delete" onclick="return confirm('Delete this note?')">Delete</button>
+</form>{% endif %}{% endfor %}
+<p class="muted">Only the author or an admin can change a note.</p>
+</details>
+{% endif %}
+{% endblock %}

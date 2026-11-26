@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% block content %}
+<h1>Review the scan – {{ w.file }}</h1>
+{% if w.head %}<div class="note">Sheet header read as: bar <b>{{ w.head.get('bar','?') }}</b>, date <b>{{ w.head.get('date','?') }}</b> – saving to <b>{{ w.bar }}</b>, <b>{{ w.day if w.kind!='Opening' else w.day.replace(day=1) }}</b>.{% if w.head.get('errors') %} {{ w.head.errors|join('; ') }}{% endif %}</div>{% endif %}
+<form method="post">
+<datalist id="names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+<div class="split">
+  <div>
+    <p><b>Lines read</b> – correct the <i>working</i> column where needed (add rows for missed lines). Working as written, e.g. <code>6x5+3+12</code>.</p>
+    <div class="twrap" style="max-height:560px">
+    <table class="data edit" id="lines"><thead><tr><th>page</th><th>article (as printed)</th><th>working</th><th>column</th><th>conf.</th><th>note</th><th></th></tr></thead>
+    <tbody>
+    <tr class="tpl" style="display:none"><td><input name="page[]" size="2" disabled></td><td><input name="article[]" list="names" disabled></td><td><input name="working[]" disabled></td>
+      <td><select name="column[]" disabled><option>main</option><option>cans</option><option>bottles</option></select></td><td><input name="confidence[]" size="4" disabled></td><td><input name="note[]" disabled></td><td><a href="#" data-delrow>✕</a></td></tr>
+    {% for r in w.rows.fillna('').itertuples() %}
+    <tr><td><input name="page[]" value="{{ r.page }}" size="2"></td><td><input name="article[]" value="{{ r.article }}" list="names"></td><td><input name="working[]" value="{{ r.working }}"></td>
+      <td><select name="column[]">{% for c in ['main','cans','bottles'] %}<option {% if (r.column or 'main')==c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></td>
+      <td><input name="confidence[]" value="{{ r.confidence }}" size="4"></td><td><input name="note[]" value="{{ r.note }}"></td><td><a href="#" data-delrow>✕</a></td></tr>
+    {% endfor %}
+    </tbody></table></div>
+    <p><a href="#" class="btn" data-addrow="lines">+ Add a line</a></p>
+    <div class="card form">
+      <label>Figures in the second column (headed CANS or BOTTLES) are</label>
+      <label class="inline"><input type="radio" name="second" value="bottles" {% if w.second!='cans' %}checked{% endif %}> the printed article (beers counted in bottles) – usual</label><br>
+      <label class="inline"><input type="radio" name="second" value="cans" {% if w.second=='cans' %}checked{% endif %}> cans – count them on the can article</label>
+      <p class="muted">If a line also has a figure in the main column, the second-column figure is not added; it is flagged for you to check.</p>
+      <label>Save as <select name="kind">{% for k in ['Daily','Opening','Spot'] %}<option {% if w.kind==k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+    </div>
+  </div>
+  <div class="sticky pages">
+    {% for i in range(1, n_pages+1) %}{% if pdf_preview %}<iframe src="{{ url_for('scan_page', n=i) }}" title="Page {{ i }}" loading="lazy" style="width:100%;height:760px;border:1px solid #ddd"></iframe>
+    {% else %}<img src="{{ url_for('scan_page', n=i) }}" alt="Page {{ i }}" loading="lazy">{% endif %}<div class="muted">Page {{ i }}</div>{% endfor %}
+  </div>
+</div>
+<div class="row" style="margin:12px 0">
+  <button name="action" value="recalc">Recalculate</button>
+  <button class="primary" name="action" value="save">Save as the {{ w.kind }} count for {{ w.bar }} – {{ w.day if w.kind!='Opening' else w.day.replace(day=1) }}</button>
+  <button name="action" value="download">Download the dataset (Excel)</button>
+  <button class="danger" name="action" value="discard" formnovalidate>Discard</button>
+</div>
+</form>
+<h2>Calculated dataset – {{ ds|length }} lines, {{ ds.mc_code.notna().sum() }} matched to MC articles, <span class="{{ 'neg' if n_issue }}">{{ n_issue }} to check</span></h2>
+<p class="muted">Recalculate after editing the lines. Lines with something to check are listed first.</p>
+{{ tbl(ds.assign(_o=(ds.issues=='')).sort_values('_o', kind='stable').drop(columns=['_o']), wide=['issues'], filter=True, height=520) }}
+{% endblock %}
