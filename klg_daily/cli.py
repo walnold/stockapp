@@ -36,10 +36,17 @@ def masters_path(restaurant=None):
     own = os.path.join(DATA, f"masters_{restaurant}.xlsx") if restaurant else None
     return own if own and os.path.exists(own) else os.path.join(DATA, "masters.xlsx")
 
+class MastersMissing(FileNotFoundError):
+    pass
+
 _MASTERS = {}
 def masters_for(restaurant=None):
     p = masters_path(restaurant)
-    st_ = os.stat(p)
+    try:
+        st_ = os.stat(p)
+    except FileNotFoundError:
+        raise MastersMissing(f"The master data file is missing: {p}. Copy masters.xlsx into the data folder "
+                             f"(STOCK_DATA_DIR = {DATA}) – it holds the articles, POS map and recipes.") from None
     key = (p, st_.st_mtime_ns, st_.st_size)          # changes as soon as the file is edited (also from the web app)
     if key not in _MASTERS:
         _MASTERS[key] = Masters(p)
@@ -83,7 +90,7 @@ def _print_mc_issues(iss):
 
 def load_pos(m, st, bar, date, path, basis="MTD", name=None):
     """Returns (lines, warnings, replaced_lines)."""
-    lines = loaders.read_pos(path, m)
+    lines = loaders.read_pos(path, m, st.org.bar_kind(bar))
     warn = st.pos_check(bar, date, lines, basis)
     old = st.save_pos(bar, date, lines, name or os.path.basename(path), basis)
     st.audit(("RE-UPLOAD POS " if old else "UPLOAD POS ") + basis, bar, date, f"{len(lines)} lines" + (f"; replaced {old} lines (kept in history)" if old else "") +

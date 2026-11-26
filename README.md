@@ -1,6 +1,6 @@
 # &nbsp;Bar stock control – web app
 
-A Flask web app for the daily bar stock check of any number of restaurants or units and their bars.
+A Flask web app for the daily bar stock check of any number of restaurants or units and their bars and kitchens.
 **On a PC:** start it with **run\_web.bat** (or `python run_web.py`); it opens [http\://localhost:8501](http://localhost:8501).
 **On shared hosting (cPanel):** see **HOSTING.md** – `passenger_wsgi.py` is the entry point. Other WSGI servers: `wsgi:app`.
 
@@ -8,7 +8,7 @@ Settings and keys live in **.env** (copy `.env.example`; every setting is explai
 MariaDB / MySQL, otherwise SQLite `data/stock.db`), e-mail for password reset links (`MAIL_*`), `ANTHROPIC_API_KEY`,
 `CLOUDINARY_URL`, `STOCK_HOST`, `STOCK_PORT`. `python manage.py check` shows what works.
 
-Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Items & recipes · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
+Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Items & recipes (incl. food recipes, menu costing, recipe PDF import) · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
 
 The examples below use a restaurant with code `ABC` and the bars *Main Bar* and *Pool Bar* (bar keys `ABC-Main Bar`,
 `ABC-Pool Bar`), and the user `jsmith`. Use your own codes, bar keys and user names – `python manage.py user list` shows them.
@@ -231,6 +231,60 @@ Reports are written to `reports/<bar>_<date>.xlsx`.
 Headline; largest shortages and overs; **receipt not at bar** (MC received but the count did not move); **stock fell with no sales**; **recurring** (same direction on consecutive counts); **swing** (over one day, short the next – recount); **sold beyond record** (sales without stock on record – receipt missing or posted late); **not counted** (stock expected but no count); unmapped POS items.
 
 Blank lines on a count are read as zero only for articles the bar counts (counted at opening or on any day of the month). Articles never counted (e.g. kegs without readings) are reported as *not counted*, not as a loss.
+
+## Menus, food and recipes per unit
+
+Each unit (restaurant) can have its **own menu, recipes, prices and costs**. A unit without its own file uses the shared
+`data/masters.xlsx`, and a change made there applies to every unit without its own file. On *Items & recipes* an admin presses
+**Give &lt;unit&gt; its own master data**: the shared file is copied to `data/masters_<CODE>.xlsx`, and from then on that unit's
+articles, menu, recipes, selling prices and unit costs are kept apart from the other units.
+
+**Kitchens.** Add an outlet of type **Kitchen** (*Restaurants & bars*). A kitchen works like a bar (opening stock, MC movements,
+counts), but its POS report is read for the **food** over-groups (POSConfig → *Kitchen over groups*, or the *Other over groups*
+such as Food when that column is missing). Each dish sold takes its ingredients out of stock through its recipe. Staff meals with a
+recipe do the same.
+
+**Recipes & menu** (*Items & recipes*). One recipe per POS item, of three types:
+
+| Type | What it is |
+| :---- | :---- |
+| **Food** | a dish on the menu |
+| **Cocktail** | a drink made from several articles |
+| **PA** (processed article) | something made in-house and used in other recipes, e.g. *Tomato Sauce (PA)*. It has a batch yield ("one batch makes 2 kg") |
+
+Each ingredient line gives the quantity **as written on the recipe** (the prepared, net weight). The stock taken out for one item sold is:
+
+```
+net         = qty × conversion            (blank conversion: from the units – 300 g → 0.3 Kilogram, 60 ml → 2.4 tots)
+yield       = (1 − prep loss) × (1 − cooking loss)
+issued      = net ÷ yield ÷ portions
+```
+
+* **Losses.** Shrinkage, cleaning, trimming and deboning. Set a default on the article (*Articles*: Prep loss %, Cooking loss %),
+  and override it on a recipe line when one dish trims differently. Seafood with a 60 % loss: 300 g shrimp in the recipe
+  = 300 ÷ 0.4 = **750 g** from the store. Beef on the bone, 30 % deboning and 25 % cooking: 200 g = 200 ÷ (0.7 × 0.75) = 381 g.
+* **Portions.** A recipe written for 4 portions is divided by 4 for each item sold.
+* **Processed articles (PA).** An ingredient named like *Tomato Sauce (PA)*, with no MC article, uses the PA's own recipe. 100 g of a
+  sauce whose batch makes 2 kg takes 1/20 of every ingredient of the batch. A PA can use other PAs. If the PA is itself an MC article
+  (e.g. made by a central kitchen and transferred), choose that article on the line instead.
+* A line with no MC article (e.g. a garnish nobody issues) is kept but **not deducted**, and is listed under *Menu costing*.
+
+**Menu costing.** For each item: cost of one portion (ingredients as issued × the article's **Unit cost** per MC unit), menu price,
+price excl. VAT and levy (÷ 1.18), cost % and gross profit. Each recipe page shows the same for every line. A PA shows the cost of one batch.
+
+**Reading recipes from a PDF** (*Items & recipes → Import recipes*). Upload the recipe cards (food, cocktails, PA).
+* **Read with AI.** Typed or scanned PDFs. Claude reads each recipe: name, type, category, portions or batch yield, price, and every
+  ingredient with its quantity and unit as written, (PA) marks and any loss stated on the card. Pages are read a few at a time
+  (`STOCK_RECIPE_PAGES`), so the host's request time limit is never reached. A recipe that runs over two pages is joined back up.
+* **Read the PDF's text (no AI).** Typed PDFs with simple layouts only. Check everything.
+
+Every ingredient is then matched to an MC article by name. On the review page you correct the matches (doubtful ones are
+highlighted), tick the recipes to keep and press **Save**. Nothing is written before that. Every save is backed up and recorded in the audit log.
+
+New columns in `masters.xlsx` (added by the app the first time they are used; files without them work as before):
+*ArticleMaster* – Unit Cost, Prep Loss %, Cooking Loss %. *Recipes* – Prep Loss %, Cooking Loss %, Note (the *Cocktail* column
+holds any menu item). New sheet *Menu* – Menu Item, Type, Category, Selling Price, Portions, Makes (batch qty), Makes (unit), Active, Source, Note.
+In the loss columns, 60, 60% and 0.6 all mean 60 %.
 
 ## Maintaining the master data – `data/masters.xlsx`
 

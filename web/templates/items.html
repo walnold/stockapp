@@ -1,6 +1,10 @@
 {% extends "base.html" %}{% block content %}
+{% macro cell(x) %}{{ '' if x is none or x != x else fmtv(x) }}{% endmacro %}
 <h1>Items & recipes</h1>
 <p class="muted">Master data file: <code>{{ path }}</code>. Every change is backed up first (data/masters_backup) and recorded in the audit log.{% if not editable %} You can view only – changes need a controller or admin.{% endif %}</p>
+{% if not own_file %}<div class="note warn"><b>{{ rname }}</b> uses the shared master data (masters.xlsx): its articles, menu, recipes, prices and costs are the same as every other unit without its own file, and a change here changes them for those units too.
+  {% if admin %}<form method="post" class="inline" style="margin-left:6px"><input type="hidden" name="action" value="own_copy"><input type="hidden" name="tab" value="{{ tab }}">
+  <button onclick="return confirm('Give {{ rname }} its own copy of the master data (masters_{{ rcode }}.xlsx)? From then on its menu, recipes, prices and costs are kept apart from the other units.')">Give {{ rname }} its own master data</button></form>{% else %}Ask an admin to give the unit its own master data.{% endif %}</div>{% endif %}
 <div class="tabs">{% for k, l in tabs %}<a href="{{ url_for('items', tab=k) }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}</div>
 <datalist id="arts">{% for o in art_opts %}<option value="{{ o }}">{% endfor %}</datalist>
 
@@ -58,6 +62,9 @@
     <label>Subgroup <input name="subgroup" list="sgs" value="{{ f.get('Subgroup','') or '' }}"></label>
     <label>Units per bottle <input name="upb" value="{{ fmtv(f.get('Units per Bottle')) or 1 }}" title="MC units in one bottle: 25 tots for a 750ml spirit, 1 for beers and wines counted in bottles"></label>
     <label>Selling price per MC unit (KES, optional) <input name="price" value="{{ fmtv(f.get('Selling Price')) }}"></label>
+    <label>Unit cost per MC unit (KES, for recipe costing) <input name="cost" value="{{ fmtv(f.get('Unit Cost')) }}" title="Purchase cost of one MC unit, e.g. per Kilogram"></label>
+    <label>Prep loss % (cleaning, trimming, deboning) <input name="prep" value="{{ fmtv(f.get('Prep Loss %')) }}" placeholder="0" title="Default for every recipe that uses this article; a recipe line can override it. Shrimp: 60"></label>
+    <label>Cooking loss % (shrinkage) <input name="cook" value="{{ fmtv(f.get('Cooking Loss %')) }}" placeholder="0"></label>
     <label>Counted on the count sheet <select name="counted"><option {% if f.get('Counted','Y')=='Y' %}selected{% endif %}>Y</option><option {% if f.get('Counted')=='N' %}selected{% endif %}>N</option></select></label>
     <label>Active <select name="active"><option {% if f.get('Active','Y')!='N' %}selected{% endif %}>Y</option><option {% if f.get('Active')=='N' %}selected{% endif %}>N</option></select></label>
     <label>Report as (MC No, optional) <input name="report_as" value="{{ fmtv(f.get('Report As')) }}" title="Roll this article up into another one (e.g. a can into its bottle)"></label>
@@ -97,38 +104,103 @@
   <form method="post" class="card"><input type="hidden" name="action" value="recipe"><input type="hidden" name="tab" value="recipes">
     <input type="hidden" name="old_name" value="{{ pick or '' }}"><input type="hidden" name="back" value="{{ url_for('items', tab='recipes', c=cname) }}">
     <h3>{{ 'Edit recipe' if pick else 'New recipe' }}</h3>
-    <label>Cocktail name (as on the POS report) <input name="cocktail" value="{{ cname }}" required style="width:100%" {% if not editable %}readonly{% endif %}></label>
-    <p class="muted">One line per ingredient. MC qty per serve = recipe qty × conversion, in the article's MC unit (e.g. 1.5 tots × 1; 60 ml × 0.04 = 2.4 tots of 25 ml; 1 bottle of soda × 1).</p>
-    <div class="twrap"><table class="data edit" id="rlines"><thead><tr><th>Ingredient (as in recipe)</th><th>MC article</th><th>Recipe unit</th><th>Qty</th><th>Conversion</th><th>MC unit</th><th></th></tr></thead><tbody>
-    <tr class="tpl" style="display:none"><td><input name="ingredient[]" disabled></td><td><input name="article[]" list="arts" disabled></td><td><input name="unit[]" size="5" value="Tot" disabled></td>
-      <td><input name="qty[]" size="4" disabled></td><td><input name="conv[]" size="4" value="1" disabled></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>
-    {% for r in lines.itertuples(index=False) %}{% set c = (r[2]|int) if r[2]==r[2] and r[2] is not none else none %}
-    <tr><td><input name="ingredient[]" value="{{ r[1] if r[1] is not none and r[1]==r[1] else '' }}"></td><td><input name="article[]" list="arts" value="{{ article_label.get(c, c) if c else '' }}"></td>
-      <td><input name="unit[]" size="5" value="{{ r[3] if r[3] is not none and r[3]==r[3] else '' }}"></td><td><input name="qty[]" size="4" value="{{ fmtv(r[4]) }}"></td><td><input name="conv[]" size="4" value="{{ fmtv(r[5]) }}"></td>
+    <div class="grid g4">
+      <label style="grid-column:span 2">Item name (as on the POS report; a processed article ends in "(PA)") <input name="cocktail" value="{{ cname }}" required {% if not editable %}readonly{% endif %}></label>
+      <label>Type <select name="rtype" id="rtype">{% for t in types %}<option {% if item.get('type')==t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+      <label>Menu category <input name="category" list="cats" value="{{ item.get('category') or '' }}" placeholder="Main Courses, Classic Cocktails…"></label>
+      <label class="nopa">Menu price (KES, as charged) <input name="price" value="{{ fmtv(item.get('price')) }}"></label>
+      <label class="nopa">Portions the recipe is for <input name="portions" value="{{ fmtv(item.get('portions')) }}" placeholder="1" title="Quantities written for 4 portions: enter 4 – each item sold takes a quarter"></label>
+      <label class="onlypa">One batch makes (qty) <input name="yield_qty" value="{{ fmtv(item.get('yield_qty')) }}" placeholder="e.g. 2"></label>
+      <label class="onlypa">… unit <input name="yield_unit" value="{{ item.get('yield_unit') or '' }}" placeholder="kg / l / portions"></label>
+    </div>
+    <datalist id="cats">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+    <datalist id="pas">{% for n in pa_names %}<option value="{{ n }}">{% endfor %}</datalist>
+    <p class="muted">One line per ingredient, quantity <b>as written on the recipe</b> (net / prepared weight). The stock issued is
+      <i>qty × conversion ÷ yield</i>: a blank conversion is worked out from the units (300 g → 0.3 Kilogram; 60 ml → 2.4 tots);
+      the losses (blank = the article's defaults) give the yield – e.g. shrimp 300 g at 60 % loss = 750 g from the store.
+      A processed article: type its name (e.g. <i>Tomato Sauce (PA)</i>) and leave the MC article blank to use its own recipe,
+      or choose its MC article when it is stocked as one. A line without an article is kept but not deducted.</p>
+    <div class="twrap"><table class="data edit" id="rlines"><thead><tr><th>Ingredient (as in recipe)</th><th>MC article</th><th>Unit</th><th>Qty</th><th>Conversion</th><th>Prep loss %</th><th>Cooking loss %</th><th>Note</th><th>MC unit</th><th></th></tr></thead><tbody>
+    <tr class="tpl" style="display:none"><td><input name="ingredient[]" list="pas" disabled></td><td><input name="article[]" list="arts" disabled></td><td><input name="unit[]" size="5" disabled></td>
+      <td><input name="qty[]" size="5" disabled></td><td><input name="conv[]" size="5" placeholder="auto" disabled></td><td><input name="prep[]" size="3" disabled></td><td><input name="cook[]" size="3" disabled></td><td><input name="note[]" size="10" disabled></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>
+    {% for r in lines.to_dict('records') %}{% set code = r.get('MC Article No') %}{% set c = (code|int) if code==code and code is not none else none %}
+    <tr><td><input name="ingredient[]" list="pas" value="{{ cell(r.get('Ingredient (as in recipe)')) }}"></td><td><input name="article[]" list="arts" value="{{ article_label.get(c, c) if c else '' }}"></td>
+      <td><input name="unit[]" size="5" value="{{ cell(r.get('Recipe Unit')) }}"></td><td><input name="qty[]" size="5" value="{{ cell(r.get('Recipe Qty')) }}"></td><td><input name="conv[]" size="5" placeholder="auto" value="{{ cell(r.get('Conversion')) }}"></td>
+      <td><input name="prep[]" size="3" value="{{ cell(r.get('Prep Loss %')) }}"></td><td><input name="cook[]" size="3" value="{{ cell(r.get('Cooking Loss %')) }}"></td><td><input name="note[]" size="10" value="{{ cell(r.get('Note')) }}"></td>
       <td>{{ mc_unit.get(c, '?') if c else '' }}</td><td><a href="#" data-delrow>✕</a></td></tr>{% endfor %}
-    {% if not lines|length %}<tr><td><input name="ingredient[]"></td><td><input name="article[]" list="arts"></td><td><input name="unit[]" size="5" value="Tot"></td><td><input name="qty[]" size="4"></td><td><input name="conv[]" size="4" value="1"></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>{% endif %}
+    {% if not lines|length %}<tr><td><input name="ingredient[]" list="pas"></td><td><input name="article[]" list="arts"></td><td><input name="unit[]" size="5"></td><td><input name="qty[]" size="5"></td><td><input name="conv[]" size="5" placeholder="auto"></td><td><input name="prep[]" size="3"></td><td><input name="cook[]" size="3"></td><td><input name="note[]" size="10"></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>{% endif %}
     </tbody></table></div>
     {% if editable %}<p><a href="#" class="btn" data-addrow="rlines">+ Add an ingredient</a></p>
     <button class="primary">Save recipe</button>{% endif %}
   </form>
+  <script>(function(){var t=document.getElementById('rtype');function f(){var pa=t.value==='PA';document.querySelectorAll('.onlypa').forEach(function(e){e.style.display=pa?'':'none';});document.querySelectorAll('.nopa').forEach(function(e){e.style.display=pa?'none':'';});}t.addEventListener('change',f);f();})();</script>
+  {% if cost %}
+  <div class="card" style="margin-top:12px">
+    <h3>{{ 'Cost of one batch' if cost.type=='PA' else 'Cost of one portion' }} and stock issued</h3>
+    <div class="grid g4">
+      <div><span class="muted">Cost{{ '' if cost.type=='PA' else ' / portion' }}</span><br><b>{{ fmtv(cost.cost, 'kes0') if cost.cost is not none else '–' }}</b> KES</div>
+      {% if cost.type!='PA' %}
+      <div><span class="muted">Menu price</span><br><b>{{ fmtv(cost.price, 'kes0') if cost.price else '–' }}</b>{% if cost.price %} ({{ fmtv(cost.price_net, 'kes0') }} excl. VAT & levy ÷ {{ tax }}){% endif %}</div>
+      <div><span class="muted">Cost %</span><br><b>{{ '%.1f'|format(cost.cost_pct) ~ ' %' if cost.cost_pct is not none else '–' }}</b></div>
+      <div><span class="muted">Gross profit / portion</span><br><b>{{ fmtv(cost.gp, 'kes0') if cost.gp is not none else '–' }}</b> KES</div>
+      {% else %}<div><span class="muted">One batch makes</span><br><b>{{ fmtv(cost.yield_qty) }} {{ cost.yield_unit }}</b></div>{% endif %}
+    </div>
+    {% if cost.uncosted %}<p class="muted">{{ cost.uncosted|length }} line(s) have no Unit Cost on the article – the cost is understated until they are added (Articles tab).</p>{% endif %}
+    {{ tbl(cost_lines, height=420) }}
+  </div>
+  {% endif %}
   {% if pick and editable %}<form method="post" style="margin-top:8px"><input type="hidden" name="action" value="recipe_delete"><input type="hidden" name="tab" value="recipes"><input type="hidden" name="cocktail" value="{{ pick }}">
     <button class="danger" onclick="return confirm('Delete the recipe {{ pick }}?')">Delete this recipe</button></form>{% endif %}
 {% else %}
-  <div class="note">Pick a cocktail on the right to view or edit its recipe{% if editable %}, or start a new one{% endif %}.</div>
+  <div class="note">Pick an item on the right to view or edit its recipe{% if editable %}, start a new one below, or <a href="{{ url_for('items', tab='import') }}">read recipes from a PDF</a>{% endif %}.</div>
 {% endif %}
-{% if editable %}<form method="get" class="row card" style="margin-top:12px"><input type="hidden" name="tab" value="recipes"><label>New cocktail <input name="new" required placeholder="name as on the POS report"></label><button>Start</button></form>{% endif %}
+{% if editable %}<form method="get" class="row card" style="margin-top:12px"><input type="hidden" name="tab" value="recipes"><label>New item <input name="new" required placeholder="name as on the POS report"></label>
+  <label>Type <select name="ntype">{% for t in types %}<option {% if t=='Food' %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label><button>Start</button></form>{% endif %}
 <h3>POS names that use another recipe</h3>
 {{ tbl(aliases, filter=True, height=260) }}
 {% if editable %}<form method="post" class="row" style="margin-top:6px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="recipes">
   <label>POS name <input name="item" required></label><label>uses the recipe <input name="recipe" list="rnames" required></label><button>Save</button></form>{% endif %}
 </div>
 <div>
-  <h3>Cocktails ({{ names|length }})</h3>
+  <h3>Recipes ({{ rlist|length }})</h3>
+  <p class="row">{% for t in [''] + types|list %}<a class="btn{{ ' primary' if want==t }}" href="{{ url_for('items', tab='recipes', type=t) }}">{{ t or 'All' }}</a> {% endfor %}</p>
   <datalist id="rnames">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
   <input class="tfilter" data-table="rlist" placeholder="Filter…">
-  <div class="twrap" style="max-height:640px"><table class="data" id="rlist"><thead><tr><th>Cocktail</th><th>Lines</th></tr></thead><tbody>
-  {% for r in rsum.itertuples() %}<tr><td><a href="{{ url_for('items', tab='recipes', c=r.Cocktail) }}">{{ r.Cocktail }}</a></td><td class="num">{{ r.ingredients }}</td></tr>{% endfor %}
+  <div class="twrap" style="max-height:640px"><table class="data" id="rlist"><thead><tr><th>Item</th><th>Type</th><th>Lines</th></tr></thead><tbody>
+  {% for n, t, k in rlist %}<tr><td><a href="{{ url_for('items', tab='recipes', c=n) }}">{{ n }}</a></td><td>{{ t }}</td><td class="num">{{ k }}</td></tr>{% endfor %}
   </tbody></table></div>
+</div>
+</div>
+
+{% elif tab=='costing' %}
+<p class="muted">Cost of one portion = every ingredient as issued from the store (after preparation and cooking losses, processed articles opened up) × the article's <b>Unit Cost</b> on ArticleMaster.
+  Cost % = cost ÷ menu price excl. VAT and levy (price ÷ {{ tax }}). A processed article (PA) shows the cost of one batch.
+  {% if nocost %}<b>{{ nocost }}</b> article(s) have no Unit Cost yet – add it under Articles (cost per MC unit, e.g. per Kilogram).{% endif %}</p>
+<p class="row">{% for t in [''] + types|list %}<a class="btn{{ ' primary' if want==t }}" href="{{ url_for('items', tab='costing', type=t) }}">{{ t or 'All' }}</a> {% endfor %}</p>
+{{ tbl(ct, filter=True, height=640, empty="No recipes yet.") }}
+<p class="muted">Open an item under <a href="{{ url_for('items', tab='recipes') }}">Recipes & menu</a> to see each line: quantity as written, loss, stock issued per portion and its cost.</p>
+
+{% elif tab=='import' %}
+<div class="grid g2">
+<form method="post" action="{{ url_for('recipe_import_start') }}" enctype="multipart/form-data" class="card">
+  <h3>Read recipes from a PDF</h3>
+  <p class="muted">Recipe cards for food, cocktails and processed articles (PA). Each recipe is read with its portions or batch yield, price and every
+    ingredient (quantity and unit as written, (PA) marks, losses stated on the card). You then check each recipe and the MC article each
+    ingredient is matched to, and save the ones you want into <b>{{ rname }}</b>'s master data (<code>{{ path.replace('\\','/').split('/')[-1] }}</code>).</p>
+  <label>Recipe PDF <input type="file" name="pdf" accept=".pdf" required></label>
+  <p><label class="inline"><input type="radio" name="mode" value="ai" checked> Read with AI (typed or scanned PDFs; {{ per }} page(s) per step, model {{ model }})</label><br>
+     <label class="inline"><input type="radio" name="mode" value="text"> Read the PDF's text, no AI (typed PDFs only – simple layouts; check everything)</label></p>
+  {% if not has_key %}<label>Anthropic API key (not stored after the reading) <input name="key" type="password" autocomplete="off"></label>{% endif %}
+  {% if editable %}<button class="primary">Read the PDF</button>{% endif %}
+</form>
+<div class="card">
+  <h3>Or type a recipe in</h3>
+  <p class="muted">Recipes & menu → <i>New item</i>: name, type (Food, Cocktail or PA), price, portions, then one line per ingredient.</p>
+  <form method="get" class="row"><input type="hidden" name="tab" value="recipes"><input name="new" required placeholder="item name"><select name="ntype">{% for t in types %}<option {% if t=='Food' %}selected{% endif %}>{{ t }}</option>{% endfor %}</select><button>Start</button></form>
+  <h3 style="margin-top:14px">How losses work</h3>
+  <p class="muted">Recipes give the prepared (net) weight. What leaves the store is net ÷ yield, yield = (1 − prep loss) × (1 − cooking loss).
+    Shrimp 300 g with a 60 % loss: 300 ÷ 0.4 = 750 g. Beef 200 g cooked, 30 % deboning and 25 % cooking shrinkage: 200 ÷ (0.7 × 0.75) = 381 g.
+    Set a default loss on the article (Articles tab) and override it on a recipe line when one dish trims differently.</p>
 </div>
 </div>
 

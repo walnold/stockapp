@@ -1,14 +1,67 @@
-"""Items & recipes: what is missing from the inventory master, and editing articles, the POS map, count-sheet names and
-cocktail recipes in masters.xlsx (backed up before every change, every change audited)."""
-import datetime as dt, os, re
+"""Items & recipes: what is missing from the inventory master, and editing articles, the POS map, count-sheet names,
+recipes (cocktails, food, processed articles) and the menu in masters.xlsx (backed up before every change, every change
+audited). Recipes can also be read from a PDF (recipe_pdf.py) and reviewed before they are saved."""
+import datetime as dt, os, re, shutil, time
 import pandas as pd
-from flask import render_template, request, redirect, url_for
-from klg_daily import engine, masters_edit as me_
-from klg_daily.cli import masters_path
+from flask import render_template, request, redirect, url_for, jsonify, abort
+from klg_daily import engine, masters_edit as me_, recipe_pdf, recipes as rcp
+from klg_daily.cli import masters_path, DATA
 from klg_daily.masters import norm
-from .core import store, selection, masters, login_required, need, cached, ok, err, warn, info, current_user
+from klg_daily.unit import TAX_FACTOR
+from klg_daily.store import sha256
+from .core import (store, selection, masters, login_required, need, cached, ok, err, warn, info, current_user, is_admin,
+                   save_upload, new_job, job_read, job_write, job_lock, WORK, log)
 
-TABS = [("missing", "Not in inventory"), ("articles", "Articles"), ("posmap", "POS map"), ("recipes", "Cocktail recipes"), ("countnames", "Count-sheet names")]
+TABS = [("missing", "Not in inventory"), ("articles", "Articles"), ("posmap", "POS map"), ("recipes", "Recipes & menu"),
+        ("costing", "Menu costing"), ("import", "Import recipes (PDF)"), ("countnames", "Count-sheet names")]
+
+
+def _units(m):
+    return {int(c): str(r["MC Unit"]) for c, r in m.am.iterrows()}
+
+
+def _pa_names(m):
+    return [n for k, n in m.book.names.items() if m.book.type(k) == "PA"]
+
+
+def _lines_from(f, prefix):
+    """Recipe lines from a form: <prefix>ingredient[], article[], unit[], qty[], conv[], prep[], cook[], note[]."""
+    g = lambda k: f.getlist(f"{prefix}{k}[]")
+    cols = [g(k) for k in ("ingredient", "article", "unit", "qty", "conv", "prep", "cook", "note")]
+    n = max((len(c) for c in cols), default=0)
+    at = lambda c, i: c[i] if i < len(c) else ""
+    return [dict(ingredient=at(cols[0], i).strip(), code=_code(at(cols[1], i)), unit=at(cols[2], i).strip(), qty=at(cols[3], i),
+                 conversion=at(cols[4], i), prep=at(cols[5], i), cook=at(cols[6], i), note=at(cols[7], i)) for i in range(n)]
+
+
+def costing_table(m, kind=None):
+    """One line per menu item / PA: cost of one portion (a PA: one batch), menu price, cost %, gross profit."""
+    rows = []
+    r2 = lambda v, n=2: None if v is None else round(v, n)
+    for k in sorted(m.book.names, key=lambda x: m.book.names[x].lower()):
+        c = m.book.costing(k, TAX_FACTOR)
+        if kind and c["type"] != kind:
+            continue
+        pa = c["type"] == "PA"
+        rows.append({"Item": c["name"], "Type": c["type"], "Category": c["category"],
+                     "Portions / makes": (f"{rcp.num(c['yield_qty']) or '?'} {c['yield_unit']}".strip() if pa else c["portions"]),
+                     ("Cost / portion (KES)"): r2(c["cost"]), "Menu price (KES)": None if pa else c["price"],
+                     "Price excl. VAT & levy": None if pa else r2(c["price_net"]),
+                     "Cost %": None if pa else r2(c["cost_pct"], 1), "GP / portion (KES)": None if pa else r2(c["gp"]),
+                     "Lines not deducted": len(c["issues"]) or None, "Lines without a cost": len(c["uncosted"]) or None})
+    return pd.DataFrame(rows)
+
+
+def recipe_detail(m, name):
+    c = m.book.costing(norm(name), TAX_FACTOR)
+    r = lambda v, n=4: None if v is None else round(v, n)
+    rows = [{"Ingredient": d.get("ingredient"), "Through PA": d.get("via") or "",
+             "MC article": f"{d['code']} {d.get('article') or ''}" if d.get("code") else "",
+             "Recipe qty": d.get("qty"), "Recipe unit": d.get("recipe_unit"), "Net (MC units)": r(d.get("net")),
+             "Prep loss %": d.get("prep"), "Cooking loss %": d.get("cook"), "Yield %": r(d.get("yield_pct"), 1),
+             "Issued per portion": r(d.get("per_portion")), "MC unit": d.get("mc_unit"), "Unit cost": d.get("unit_cost"),
+             "Cost / portion": r(d.get("cost_portion"), 2), "Status": d.get("status")} for d in c["lines"]]
+    return c, pd.DataFrame(rows)
 
 
 def _code(v):
@@ -57,8 +110,13 @@ def pos_not_mapped(s, m, bars, day):
                 continue
             who = "Staff" if r.line_type == "Staff" else "Customer"
             hit = m.posmap.get((who, norm(r.item))) or m.posmap.get(("Customer" if who == "Staff" else "Staff", norm(r.item)))
+            if (not hit or hit[0] is None) and has_recipe:             # a dish (or drink) sold through its recipe
+                if not m.recipes.get(norm(rn)):
+                    rows.append(dict(item=r.item, line_type=r.line_type, outlet=b, qty=r.qty, amount=r.amount, issue="recipe has no usable ingredient lines"))
+                continue
             if not hit or hit[0] is None:
-                rows.append(dict(item=r.item, line_type=r.line_type, outlet=b, qty=r.qty, amount=r.amount, issue="no POS map"))
+                rows.append(dict(item=r.item, line_type=r.line_type, outlet=b, qty=r.qty, amount=r.amount,
+                                 issue="no POS map or recipe" if s.org.bar_kind(b) == "Kitchen" else "no POS map"))
             elif hit[0] not in m.am.index and m.roll(hit[0]) not in m.am.index:
                 rows.append(dict(item=r.item, line_type=r.line_type, outlet=b, qty=r.qty, amount=r.amount, issue=f"mapped to {hit[0]}, which is not in the inventory"))
     if not rows:
@@ -112,7 +170,8 @@ def register(app):
         m = masters()                               # re-read after a change
         ctx = dict(page_title="Items & recipes", tab=tab, tabs=TABS, path=path, art_opts=_article_options(m),
                    units=sorted(set(m.am["MC Unit"].dropna().astype(str))), overgroups=sorted(set(m.am["Overgroup"].dropna().astype(str))),
-                   subgroups=sorted(set(m.am["Subgroup"].dropna().astype(str))), editable=current_user()["role"] in ("admin", "controller"))
+                   subgroups=sorted(set(m.am["Subgroup"].dropna().astype(str))), editable=current_user()["role"] in ("admin", "controller"),
+                   own_file=os.path.basename(path) != "masters.xlsx", rname=sel["rname"], rcode=sel["rcode"], admin=is_admin())
         bars = sel["bars"].bar_key.tolist()
         if tab == "missing":
             ctx.update(mc_new=cached("mcnew", (sel["rcode"],), lambda: mc_not_in_master(s, m, bars)),
@@ -130,17 +189,32 @@ def register(app):
             ctx.update(pm=pm, pre_item=request.args.get("item", ""))
         elif tab == "recipes":
             rc = me_.recipes(path)
-            names = sorted(set(rc["Cocktail"].dropna().astype(str).str.strip()), key=str.lower) if len(rc) else []
             pick = request.args.get("c")
             new_name = request.args.get("new")
             lines = pd.DataFrame()
-            if pick:
+            if pick and len(rc):
                 lines = rc[rc["Cocktail"].astype(str).str.strip().map(norm) == norm(pick)]
             al = pd.DataFrame([(k, v) for k, v in m.aliases.items()], columns=["POS name (normalised)", "Uses recipe"])
-            summ = rc.groupby(rc["Cocktail"].astype(str).str.strip()).agg(ingredients=("MC Article No", "count")).reset_index() if len(rc) else pd.DataFrame()
-            ctx.update(names=names, pick=pick, new_name=new_name, lines=lines, aliases=al, rsum=summ,
+            want = request.args.get("type", "")
+            rlist = [(n, m.book.type(k), len(m.book.lines.get(k, []))) for k, n in m.book.names.items()]
+            rlist = sorted([x for x in rlist if not want or x[1] == want], key=lambda x: x[0].lower())
+            if pick:
+                item = dict(m.book.info(norm(pick)))
+                item["type"] = m.book.type(norm(pick))
+            else:
+                item = {"type": request.args.get("ntype") or ("PA" if rcp.is_pa_name(new_name) else "Food")}
+            det = recipe_detail(m, pick) if pick and norm(pick) in m.book.names else (None, pd.DataFrame())
+            ctx.update(names=sorted(m.book.names.values(), key=str.lower), rlist=rlist, want=want, pick=pick, new_name=new_name, lines=lines,
+                       aliases=al, item=item, cost=det[0], cost_lines=det[1], tax=TAX_FACTOR, types=rcp.TYPES, pa_names=_pa_names(m),
+                       categories=sorted({str(v.get("category")) for v in m.menu.values() if v.get("category")}),
                        article_label={int(c): f"{int(c)} – {r['MC Article Name']} ({r['MC Unit']})" for c, r in m.am.iterrows()},
-                       mc_unit={int(c): str(r["MC Unit"]) for c, r in m.am.iterrows()})
+                       mc_unit=_units(m))
+        elif tab == "costing":
+            want = request.args.get("type", "")
+            ctx.update(ct=costing_table(m, want or None), want=want, types=rcp.TYPES, tax=TAX_FACTOR,
+                       nocost=int(pd.to_numeric(m.am["Unit Cost"], errors="coerce").isna().sum()) if "Unit Cost" in m.am.columns else len(m.am))
+        elif tab == "import":
+            ctx.update(has_key=bool(os.environ.get("ANTHROPIC_API_KEY")), model=recipe_pdf.MODEL(), per=recipe_pdf.PAGES_PER_STEP())
         elif tab == "countnames":
             cn = pd.DataFrame([(k, v[0], m.name(v[0]), v[1]) for k, v in m.countnames.items()], columns=["Count-sheet name (normalised)", "MC Article No", "MC article", "Count units per MC unit"])
             ctx.update(cn=cn, cnames=unmatched_count_names(m), pre_name=request.args.get("name", ""))
@@ -154,11 +228,13 @@ def register(app):
                    "Overgroup": f.get("overgroup") or None, "Subgroup": f.get("subgroup") or None, "Counted": f.get("counted", "Y"),
                    "Units per Bottle": f.get("upb") or 1, "Active": f.get("active", "Y"), "Note": f.get("note") or None,
                    "Report As": f.get("report_as") or None}
-            if f.get("price", "").strip():
-                rec["Selling Price"] = f.get("price")
+            for k, fld in (("Selling Price", "price"), ("Unit Cost", "cost"), ("Prep Loss %", "prep"), ("Cooking Loss %", "cook")):
+                if f.get(fld, "").strip():
+                    rec[k] = f.get(fld)
             r = me_.upsert_article(path, rec)
             s.audit("MASTERS ARTICLE " + r.upper(), detail=f"{rec['MC Article No']} {rec['MC Article Name']}; unit {rec['MC Unit']}, {rec['Overgroup']}/{rec['Subgroup']}, "
-                    f"counted {rec['Counted']}, units/bottle {rec['Units per Bottle']}, active {rec['Active']}" + (f", price {rec.get('Selling Price')}" if rec.get("Selling Price") else ""))
+                    f"counted {rec['Counted']}, units/bottle {rec['Units per Bottle']}, active {rec['Active']}" +
+                    "".join(f", {k} {rec[k]}" for k in ("Selling Price", "Unit Cost", "Prep Loss %", "Cooking Loss %") if rec.get(k)))
             return f"Article {rec['MC Article No']} {r} in {os.path.basename(path)}."
         if act == "posmap":
             code = _code(f.get("article"))
@@ -176,13 +252,29 @@ def register(app):
             s.audit("MASTERS COUNT NAME " + r.upper(), detail=f"'{f.get('name')}' -> {code} ({f.get('per')} per MC unit)")
             return f"Count-sheet name '{f.get('name')}' {r}. Re-read the saved scans (Upload) to apply it to counts already stored."
         if act == "recipe":
-            lines = []
-            for ing, art, unit_, qty, conv in zip(f.getlist("ingredient[]"), f.getlist("article[]"), f.getlist("unit[]"), f.getlist("qty[]"), f.getlist("conv[]")):
-                lines.append(dict(ingredient=ing, code=_code(art), unit=unit_, qty=qty, conversion=conv))
-            gone, added = me_.save_recipe(path, f.get("cocktail", ""), lines, old_name=f.get("old_name") or None)
-            s.audit("MASTERS RECIPE SAVED", detail=f"{f.get('cocktail')}" + (f" (was {f.get('old_name')})" if f.get("old_name") and f.get("old_name") != f.get("cocktail") else "") +
-                    ": " + "; ".join(f"{l['code']} × {l['qty']} {l['unit']} (conv {l['conversion']})" for l in lines if l["code"])[:800])
+            lines = _lines_from(f, "")
+            menu = dict(type=f.get("rtype") or None, category=f.get("category", "").strip(), price=f.get("price", "").strip(),
+                        portions=f.get("portions", "").strip(), yield_qty=f.get("yield_qty", "").strip(), yield_unit=f.get("yield_unit", "").strip(),
+                        active=f.get("active", "Y"), source=f.get("source") or "typed in", note=f.get("rnote", "").strip())
+            gone, added, notes = me_.save_recipe(path, f.get("cocktail", ""), lines, old_name=f.get("old_name") or None, menu=menu,
+                                                 units=_units(m), pa_names=_pa_names(m))
+            s.audit("MASTERS RECIPE SAVED", detail=f"{f.get('cocktail')} [{menu['type']}]" +
+                    (f" (was {f.get('old_name')})" if f.get("old_name") and f.get("old_name") != f.get("cocktail") else "") +
+                    (f"; price {menu['price']}" if menu["price"] else "") + (f"; {menu['portions']} portions" if menu["portions"] else "") +
+                    (f"; makes {menu['yield_qty']} {menu['yield_unit']}" if menu["yield_qty"] else "") + ": " +
+                    "; ".join(f"{l['ingredient'] or l['code']} {l['qty']} {l['unit']}" +
+                              (f" loss {l['prep'] or 0}/{l['cook'] or 0}%" if str(l["prep"]).strip() or str(l["cook"]).strip() else "")
+                              for l in lines if l["code"] or l["ingredient"])[:800])
+            for n in notes:
+                warn(n)
             return f"Recipe '{f.get('cocktail')}' saved: {added} ingredient line(s)" + (f", {gone} old line(s) replaced." if gone else ".")
+        if act == "own_copy":
+            need("admin")
+            sel_ = selection()
+            dst = os.path.join(DATA, f"masters_{sel_['rcode']}.xlsx")
+            me_.own_copy(os.path.join(DATA, "masters.xlsx"), dst)
+            s.audit("MASTERS OWN FILE", detail=f"{sel_['rcode']}: masters.xlsx copied to {os.path.basename(dst)} – menu, recipes, prices and costs are now the unit's own")
+            return f"{sel_['rname']} now has its own master data ({os.path.basename(dst)}). Changes made here no longer affect other units."
         if act == "recipe_delete":
             n = me_.delete_recipe(path, f.get("cocktail", ""))
             s.audit("MASTERS RECIPE DELETED", detail=f"{f.get('cocktail')} ({n} lines)")
@@ -192,3 +284,170 @@ def register(app):
             s.audit("MASTERS RECIPE ALIAS " + r.upper(), detail=f"'{f.get('item')}' uses recipe '{f.get('recipe')}'")
             return f"POS cocktail '{f.get('item')}' now uses the recipe '{f.get('recipe')}'."
         raise ValueError("unknown action")
+
+# ------------------------------------------------------------------ recipes from a PDF (read, review, save)
+def _recipe_dir():
+    d = os.path.join(WORK, "recipes")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _recipe_finish(jid, j):
+    """All pages read: recipes joined up, matched to articles, ready for review. The API key is wiped."""
+    from klg_daily.cli import masters_for
+    m = masters_for(j["rcode"])
+    drafts = recipe_pdf.draft(recipe_pdf.merge(j.get("recipes") or []), m, source=j.get("fname", ""))
+    for f in os.listdir(_recipe_dir()):
+        if f.startswith(jid + "_piece"):
+            try:
+                os.remove(os.path.join(_recipe_dir(), f))
+            except OSError:
+                pass
+    j = job_write(jid, status="done", draft=drafts, key="", phase="done", done=j["total"])
+    s = store()
+    s.audit("RECIPES READ FROM PDF", detail=f"{j.get('fname')}: {j['total']} page(s), {len(drafts)} recipe(s) read ({j.get('mode')})" +
+            ("; " + " | ".join(j.get("errors") or [])[:300] if j.get("errors") else ""), file=j.get("fname", ""), file_sha=j.get("sha", ""))
+    return j
+
+
+def recipe_step(jid):
+    """One step of a PDF reading: the next few pages are cut out and read by the AI (one call, well inside a web host's
+    time limit). The browser asks again and again until the job is done; finished pages are kept."""
+    from .views_upload import _fatal
+    j = job_read(jid)
+    if not j or j.get("status") != "running":
+        return j
+    with job_lock(jid, stale=2 * recipe_pdf.TIMEOUT() + 60) as got:
+        if not got:
+            return dict(j, busy=True)
+        j = job_read(jid)
+        if j.get("status") != "running":
+            return j
+        n, total = j["next"], j["total"]
+        if n > total:
+            return _recipe_finish(jid, j)
+        last = min(total, n + recipe_pdf.PAGES_PER_STEP() - 1)
+        tries = (j.get("attempts") or 0) + 1
+        try:
+            piece = recipe_pdf.cut(j["pdf"], n, last, os.path.join(_recipe_dir(), f"{jid}_piece{n}.pdf"))
+            got_ = recipe_pdf.read_piece(piece, api_key=j.get("key") or None)
+            j = job_write(jid, recipes=(j.get("recipes") or []) + got_, next=last + 1, done=last, attempts=0, last_error="", beat=time.time())
+        except Exception as e:
+            log.warning("recipe pdf %s pages %s-%s: %s: %s", jid, n, last, type(e).__name__, e)
+            if _fatal(e):
+                return job_write(jid, status="error", error=f"pages {n}–{last}: {e}", key="")
+            if tries < 3:
+                return job_write(jid, attempts=tries, last_error=str(e)[:300], beat=time.time())
+            j = job_write(jid, errors=(j.get("errors") or []) + [f"pages {n}–{last} could not be read ({str(e)[:120]}) – type those recipes in by hand"],
+                          next=last + 1, done=last, attempts=0, last_error="", beat=time.time())
+        return _recipe_finish(jid, j) if j["next"] > total else j
+
+
+def _items_from_review(f):
+    items = []
+    for i in range(int(f.get("n") or 0)):
+        if not f.get(f"r{i}_use"):
+            continue
+        p = f"r{i}_"
+        items.append(dict(name=f.get(p + "name", "").strip(), lines=_lines_from(f, p),
+                          menu=dict(type=f.get(p + "type") or None, category=f.get(p + "category", "").strip(), price=f.get(p + "price", "").strip(),
+                                    portions=f.get(p + "portions", "").strip(), yield_qty=f.get(p + "yield_qty", "").strip(),
+                                    yield_unit=f.get(p + "yield_unit", "").strip(), active="Y", source=f.get("source") or "PDF")))
+    return items
+
+
+def register_import(app):
+
+    def _own(jid):
+        j = job_read(jid)
+        if j is None or j.get("kind") != "recipes" or j.get("user") != current_user()["username"]:
+            abort(404)
+        return j
+
+    @app.route("/items/import", methods=["POST"])
+    @login_required
+    def recipe_import_start():
+        need("upload")
+        sel = selection()
+        fs = request.files.get("pdf")
+        if not fs or not fs.filename:
+            err("Choose the recipe PDF first.")
+            return redirect(url_for("items", tab="import"))
+        if not fs.filename.lower().endswith(".pdf"):
+            err("Only PDF files can be read here.")
+            return redirect(url_for("items", tab="import"))
+        pdf = save_upload(fs, _recipe_dir())
+        try:
+            total = recipe_pdf.page_count(pdf)
+        except Exception as e:
+            os.remove(pdf)
+            err(f"This PDF cannot be opened: {e}")
+            return redirect(url_for("items", tab="import"))
+        mode = request.form.get("mode", "ai")
+        base = dict(kind="recipes", user=current_user()["username"], rcode=sel["rcode"], rname=sel["rname"], pdf=pdf, fname=fs.filename,
+                    sha=sha256(pdf), total=total, next=1, done=0, phase="read", recipes=[], errors=[], mode=mode)
+        if mode == "text":
+            text = recipe_pdf.page_text(pdf, 1, total)
+            recs = recipe_pdf.parse_text(text)
+            jid = new_job(**base)
+            job_write(jid, recipes=recs, next=total + 1)
+            j = _recipe_finish(jid, job_read(jid))
+            if not j.get("draft"):
+                warn("No recipe could be read from the PDF's text (a scanned PDF has no text – use the AI reading, or type the recipes in).")
+            return redirect(url_for("recipe_import_review", jid=jid))
+        key = request.form.get("key", "").strip()
+        if not key and not os.environ.get("ANTHROPIC_API_KEY"):
+            err("No Anthropic API key: paste one, or choose 'Read the PDF's text (no AI)'.")
+            return redirect(url_for("items", tab="import"))
+        jid = new_job(key=key, **base)
+        return redirect(url_for("recipe_import_progress", jid=jid))
+
+    @app.route("/items/import/progress/<jid>")
+    @login_required
+    def recipe_import_progress(jid):
+        j = _own(jid)
+        if j.get("status") == "done":
+            return redirect(url_for("recipe_import_review", jid=jid))
+        return render_template("recipe_progress.html", jid=jid, j=j, page_title="Reading recipes")
+
+    @app.route("/items/import/step/<jid>", methods=["POST"])
+    @login_required
+    def recipe_import_step(jid):
+        need("upload")
+        _own(jid)
+        from .views_upload import public_job
+        return jsonify(public_job(recipe_step(jid)))
+
+    @app.route("/items/import/<jid>", methods=["GET", "POST"])
+    @login_required
+    def recipe_import_review(jid):
+        need("upload")
+        j = _own(jid)
+        if j.get("status") != "done":
+            return redirect(url_for("recipe_import_progress", jid=jid))
+        from klg_daily.cli import masters_for
+        m = masters_for(j["rcode"])
+        path = masters_path(j["rcode"])
+        if request.method == "POST":
+            items = _items_from_review(request.form)
+            try:
+                saved, gone, notes = me_.save_recipes(path, items, units=_units(m), pa_names=_pa_names(m))
+            except me_.MastersLocked as e:
+                err(str(e)); return redirect(url_for("recipe_import_review", jid=jid))
+            except Exception as e:
+                err(f"Nothing saved: {e}"); return redirect(url_for("recipe_import_review", jid=jid))
+            store().audit("RECIPES IMPORTED FROM PDF", detail=f"{j.get('fname')} -> {os.path.basename(path)}: {len(saved)} recipe(s): " +
+                          ", ".join(saved)[:700] + (f"; {gone} old line(s) replaced" if gone else ""), file=j.get("fname", ""), file_sha=j.get("sha", ""))
+            for n in notes[:30]:
+                warn(n)
+            if len(notes) > 30:
+                warn(f"… and {len(notes) - 30} more lines not deducted (see Menu costing).")
+            job_write(jid, saved=sorted(set((j.get("saved") or []) + saved)))
+            ok(f"{len(saved)} recipe(s) saved to {os.path.basename(path)}" + (f" ({gone} old line(s) replaced)." if gone else "."))
+            return redirect(url_for("items", tab="costing"))
+        a = m.am.reset_index()
+        opts = [f"{int(r['MC Article No'])} – {r['MC Article Name']} ({r['MC Unit']})" for _, r in a.sort_values("MC Article Name").iterrows()]
+        label = {int(c): f"{int(c)} – {r['MC Article Name']} ({r['MC Unit']})" for c, r in m.am.iterrows()}
+        return render_template("recipe_import.html", j=j, jid=jid, drafts=j.get("draft") or [], art_opts=opts, label=label, types=rcp.TYPES,
+                               pa_names=_pa_names(m) + [d["name"] for d in j.get("draft") or [] if d["type"] == "PA"],
+                               path=path, saved=set(j.get("saved") or []), page_title="Review recipes")

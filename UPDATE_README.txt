@@ -1,3 +1,26 @@
+UPDATE 26 Nov 2026 – food, menus per unit, losses, processed articles, recipes from PDF
+  - Each unit can have its own menu, recipes, prices and costs: Items & recipes -> "Give <unit> its own master data"
+    (admins) copies masters.xlsx to masters_<CODE>.xlsx. Units without their own file keep sharing masters.xlsx.
+  - New outlet type "Kitchen" (Restaurants & bars): its POS report is read for the food over-groups, and every dish
+    sold takes its ingredients out of stock through its recipe (staff meals too). Bars are read exactly as before.
+  - Recipes for Food, Cocktails and Processed Articles (PA), typed in or read from a PDF:
+      * quantity as written on the recipe; units converted automatically (g -> kg, ml -> l / tots, tsp, tbsp …);
+      * preparation and cooking losses (shrinkage, cleaning, deboning): default per article, override per line;
+        300 g shrimp at 60 % loss = 750 g issued from the store;
+      * recipes for several portions are divided by the portions;
+      * an ingredient "… (PA)" uses the PA's own recipe, shared out by its batch yield (PAs inside PAs work too).
+  - Menu costing: cost per portion from the article's Unit Cost, menu price, cost % and gross profit, per item and per
+    recipe line.
+  - Import recipes (PDF): read with AI (Claude, STOCK_RECIPE_MODEL, a few pages per step) or from the PDF's text; each
+    ingredient is matched to an MC article and the recipes are reviewed before anything is saved.
+  - masters.xlsx: new columns ArticleMaster -> Unit Cost, Prep Loss %, Cooking Loss %; Recipes -> Prep Loss %,
+    Cooking Loss %, Note; new sheet Menu. They are added the first time they are used; existing files read as before
+    and the bar figures do not change (checked on every bar of the sample data).
+  Files: klg_daily\recipes.py, recipe_pdf.py (new); klg_daily\masters.py, masters_edit.py, loaders.py, engine.py, org.py,
+         cli.py; web\__init__.py, views_items.py; web\templates\items.html, recipe_import.html (new),
+         recipe_progress.html (new); .env.example (STOCK_RECIPE_MODEL, STOCK_RECIPE_PAGES, STOCK_RECIPE_TIMEOUT), README.md
+  Install: unzip over the app folder (no new packages).
+
 UPDATE 31 Oct 2026 – Flask only, MariaDB / MySQL, password reset by e-mail, user details, scan reading on hosting
   - The app is now only the Flask web app: the old Streamlit app (app.py, run_app.py, run_app.bat) is removed – the web
     app already did everything it did. Streamlit is no longer in requirements.txt.

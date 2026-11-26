@@ -7,10 +7,14 @@ import datetime as dt, os, shutil, tempfile
 import openpyxl
 import pandas as pd
 from .masters import norm
+from . import recipes as rcp
 
 ARTICLE_COLS = ["MC Article No", "MC Article Name", "MC Unit", "Overgroup", "Subgroup", "Counted", "Units per Bottle", "Active", "Note", "Report As"]
 POSMAP_COLS = ["MC Article No", "POS Name", "Source", "Qty per Item Sold", "Note"]
-RECIPE_COLS = ["Cocktail", "Ingredient (as in recipe)", "MC Article No", "Recipe Unit", "Recipe Qty", "Conversion"]
+RECIPE_COLS = ["Cocktail", "Ingredient (as in recipe)", "MC Article No", "Recipe Unit", "Recipe Qty", "Conversion",
+               "Prep Loss %", "Cooking Loss %", "Note"]          # "Cocktail" = the menu item (cocktail, dish or PA)
+MENU_COLS = rcp.MENU_COLS
+ARTICLE_EXTRA = ["Selling Price", "Unit Cost", "Prep Loss %", "Cooking Loss %"]
 COUNTNAME_COLS = ["Count Sheet Name", "MC Article No", "Count units per MC unit", "Count Unit"]
 ALIAS_COLS = ["POS Name", "Use Recipe"]
 
@@ -84,17 +88,21 @@ def _same_code(a, b):
 
 # ------------------------------------------------------------------ articles
 def upsert_article(path, rec):
-    """rec: dict with ARTICLE_COLS keys (and optionally 'Selling Price'). Returns 'added' or 'updated'."""
+    """rec: dict with ARTICLE_COLS keys (and optionally Selling Price, Unit Cost, Prep Loss %, Cooking Loss %).
+    A blank optional value leaves what the sheet has. Returns 'added' or 'updated'."""
     code = _num(rec.get("MC Article No"))
     if not code or not str(rec.get("MC Article Name") or "").strip():
         raise ValueError("MC Article No and MC Article Name are required")
     rec = dict(rec); rec["MC Article No"] = int(code)
-    for k in ("Units per Bottle", "Report As", "Selling Price"):
+    for k in ("Units per Bottle", "Report As", "Selling Price", "Unit Cost"):
         if k in rec:
             rec[k] = _num(rec[k])
+    for k in ("Prep Loss %", "Cooking Loss %"):
+        if k in rec:
+            rec[k] = rcp.pct(rec[k])
     backup(path)
     wb = _open(path); ws = wb["ArticleMaster"]
-    h = _headers(ws, ARTICLE_COLS + (["Selling Price"] if rec.get("Selling Price") not in (None, "") else []))
+    h = _headers(ws, ARTICLE_COLS + [k for k in ARTICLE_EXTRA if rec.get(k) not in (None, "")])
     hit = next((r for r, d in _rows(ws, h) if _same_code(d.get("MC Article No"), code)), None)
     row = hit or ws.max_row + 1
     for k, v in rec.items():
@@ -165,28 +173,74 @@ def recipes(path):
     return df
 
 
-def save_recipe(path, cocktail, lines, old_name=None):
-    """Replaces every line of `cocktail` (or `old_name` when it is being renamed) with `lines`
-    (list of dicts: ingredient, code, unit, qty, conversion). Returns (removed, added)."""
-    cocktail = str(cocktail or "").strip()
-    if not cocktail:
-        raise ValueError("cocktail name is required")
-    clean = []
+def _clean_lines(cocktail, lines, units=None, pa_names=()):
+    """Form lines -> sheet rows. A line needs an MC article, or it names a processed article (PA) with its own recipe,
+    or it is kept as 'not deducted' (e.g. a garnish nobody issues). A blank conversion is worked out from the recipe
+    unit and the article's MC unit (300 g -> 0.3 Kilogram) and written to the sheet, so the sheet always says what is
+    deducted. Returns (rows, notes)."""
+    units = units or {}
+    pa_keys = {rcp.base_name(n) for n in pa_names}
+    clean, notes = [], []
     for ln in lines:
+        ing = str(ln.get("ingredient") or "").strip()
         code, qty, conv = _num(ln.get("code")), _num(ln.get("qty")), _num(ln.get("conversion"))
-        if not code and not str(ln.get("ingredient") or "").strip():
+        unit = str(ln.get("unit") or "").strip()
+        if not code and not ing:
             continue                                   # empty line in the form
-        if not code:
-            raise ValueError(f"{ln.get('ingredient')}: choose the MC article")
         if qty is None or qty <= 0:
-            raise ValueError(f"{ln.get('ingredient') or code}: quantity must be more than 0")
-        clean.append({"Cocktail": cocktail, "Ingredient (as in recipe)": str(ln.get("ingredient") or "").strip() or None,
-                      "MC Article No": int(code), "Recipe Unit": str(ln.get("unit") or "").strip() or None,
-                      "Recipe Qty": qty, "Conversion": conv if conv is not None else 1})
+            raise ValueError(f"{cocktail} – {ing or code}: quantity must be more than 0")
+        prep, cook = rcp.pct(ln.get("prep")), rcp.pct(ln.get("cook"))
+        if code and conv is None:
+            mcu = units.get(int(code), "")
+            conv = rcp.unit_factor(unit, mcu) if unit else 1.0
+            if conv is None:
+                raise ValueError(f"{cocktail} – {ing or code}: '{unit}' cannot be converted to the article's MC unit ({mcu or '?'}) – "
+                                 f"type the conversion (how many {mcu or 'MC units'} one {unit} is)")
+        if not code:
+            if rcp.is_pa_name(ing) or rcp.base_name(ing) in pa_keys:
+                if rcp.base_name(ing) not in pa_keys:
+                    notes.append(f"{cocktail} – {ing}: no PA recipe of that name yet – add it (Type PA) or it is not deducted")
+            else:
+                notes.append(f"{cocktail} – {ing}: no MC article – kept, not deducted")
+        clean.append({"Cocktail": cocktail, "Ingredient (as in recipe)": ing or None, "MC Article No": int(code) if code else None,
+                      "Recipe Unit": unit or None, "Recipe Qty": qty, "Conversion": conv, "Prep Loss %": prep, "Cooking Loss %": cook,
+                      "Note": str(ln.get("note") or "").strip() or None})
     if not clean:
-        raise ValueError("a recipe needs at least one ingredient")
-    backup(path)
-    wb = _open(path); ws = wb["Recipes"]; h = _headers(ws, RECIPE_COLS)
+        raise ValueError(f"{cocktail}: a recipe needs at least one ingredient")
+    return clean, notes
+
+
+def _menu_sheet(wb):
+    if "Menu" not in wb.sheetnames:
+        ws = wb.create_sheet("Menu")
+        for i, c in enumerate(MENU_COLS, 1):
+            ws.cell(1, i, c)
+    return wb["Menu"]
+
+
+def _apply_menu(wb, name, menu, old_name=None):
+    vals = {"Menu Item": name, "Type": menu.get("type") or None, "Category": menu.get("category") or None,
+            "Selling Price": _num(menu.get("price")), "Portions": _num(menu.get("portions")),
+            "Makes (batch qty)": _num(menu.get("yield_qty")), "Makes (unit)": menu.get("yield_unit") or None,
+            "Active": menu.get("active") or "Y", "Source": menu.get("source") or None, "Note": menu.get("note") or None}
+    if vals["Type"] and vals["Type"] not in rcp.TYPES:
+        raise ValueError(f"{name}: type must be one of {', '.join(rcp.TYPES)}")
+    if vals["Portions"] is not None and vals["Portions"] <= 0:
+        raise ValueError(f"{name}: portions must be more than 0")
+    if vals["Type"] == "PA" and not vals["Makes (batch qty)"]:
+        raise ValueError(f"{name}: a processed article needs what one batch makes (e.g. 2 kg) so its ingredients can be shared out")
+    ws = _menu_sheet(wb); h = _headers(ws, MENU_COLS)
+    names = {norm(name)} | ({norm(old_name)} if old_name else set())
+    hits = [r for r, d in _rows(ws, h) if norm(d.get("Menu Item")) in names]
+    for r in sorted(hits[1:], reverse=True):
+        ws.delete_rows(r)
+    row = hits[0] if hits else ws.max_row + 1
+    for k, v in vals.items():
+        ws.cell(row, h[k], v)
+
+
+def _apply_recipe(wb, cocktail, clean, old_name=None):
+    ws = wb["Recipes"]; h = _headers(ws, RECIPE_COLS)
     names = {norm(cocktail)} | ({norm(old_name)} if old_name else set())
     gone = [r for r, d in _rows(ws, h) if norm(d.get("Cocktail")) in names]
     for r in sorted(gone, reverse=True):
@@ -195,8 +249,49 @@ def save_recipe(path, cocktail, lines, old_name=None):
         row = ws.max_row + 1
         for k, v in rec.items():
             ws.cell(row, h[k], v)
+    return len(gone)
+
+
+def save_recipe(path, cocktail, lines, old_name=None, menu=None, units=None, pa_names=()):
+    """Replaces every line of `cocktail` (or `old_name` when it is being renamed) with `lines`
+    (dicts: ingredient, code, unit, qty, conversion, prep, cook, note) and, with `menu`, its Menu row
+    (type, category, price, portions, yield_qty, yield_unit, …). Returns (removed, added, notes)."""
+    cocktail = str(cocktail or "").strip()
+    if not cocktail:
+        raise ValueError("the item name is required")
+    pa = set(pa_names) | ({cocktail} if (menu or {}).get("type") == "PA" else set())
+    clean, notes = _clean_lines(cocktail, lines, units, pa)
+    backup(path)
+    wb = _open(path)
+    gone = _apply_recipe(wb, cocktail, clean, old_name)
+    if menu is not None:
+        _apply_menu(wb, cocktail, menu, old_name)
     _save(wb, path)
-    return len(gone), len(clean)
+    return gone, len(clean), notes
+
+
+def save_recipes(path, items, units=None, pa_names=()):
+    """Several recipes in one go (PDF import): items = [dict(name, lines, menu)]. One backup, one save; nothing is
+    written when any recipe has an error. Returns (saved names, replaced line count, notes)."""
+    pa = set(pa_names) | {it["name"] for it in items if (it.get("menu") or {}).get("type") == "PA"}
+    prepared = []
+    for it in items:
+        name = str(it.get("name") or "").strip()
+        if not name:
+            raise ValueError("every recipe needs a name")
+        clean, notes = _clean_lines(name, it.get("lines") or [], units, pa)
+        prepared.append((name, clean, it.get("menu"), notes))
+    if not prepared:
+        raise ValueError("no recipe chosen")
+    backup(path)
+    wb = _open(path); gone = 0; notes = []
+    for name, clean, menu, n in prepared:
+        gone += _apply_recipe(wb, name, clean)
+        if menu is not None:
+            _apply_menu(wb, name, menu)
+        notes += n
+    _save(wb, path)
+    return [p[0] for p in prepared], gone, notes
 
 
 def delete_recipe(path, cocktail):
@@ -205,8 +300,20 @@ def delete_recipe(path, cocktail):
     gone = [r for r, d in _rows(ws, h) if norm(d.get("Cocktail")) == norm(cocktail)]
     for r in sorted(gone, reverse=True):
         ws.delete_rows(r)
+    if "Menu" in wb.sheetnames:
+        wm = wb["Menu"]; hm = _headers(wm)
+        for r in sorted([r for r, d in _rows(wm, hm) if norm(d.get("Menu Item")) == norm(cocktail)], reverse=True):
+            wm.delete_rows(r)
     _save(wb, path)
     return len(gone)
+
+
+def own_copy(shared, dst):
+    """Gives a unit its own master data: copies the shared masters.xlsx to masters_<CODE>.xlsx (never overwrites)."""
+    if os.path.exists(dst):
+        raise ValueError(f"{os.path.basename(dst)} already exists")
+    shutil.copy2(shared, dst)
+    return dst
 
 
 def upsert_alias(path, pos_name, recipe):

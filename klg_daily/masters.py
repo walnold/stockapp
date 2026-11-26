@@ -31,15 +31,20 @@ class Masters:
             if key not in self.posmap:
                 code = int(r[0]) if not pd.isna(r[0]) else None
                 self.posmap[key] = (code, float(r[3] or 0))
-        # recipes: cocktail -> [(code, qty per serve)]  (lines without code or conversion are not deducted)
-        self.recipes = {}
-        for r in x["Recipes"].itertuples(index=False):
-            if pd.isna(r[0]):
-                continue
-            k = norm(r[0])
-            self.recipes.setdefault(k, [])
-            if not pd.isna(r[2]) and not pd.isna(r[5]):
-                self.recipes[k].append((int(r[2]), float(r[4] or 0) * float(r[5])))
+        # recipes (cocktails, food, processed articles): item -> [(code, MC units per item sold)], after unit conversion,
+        # preparation / cooking losses, portions and PA sub-recipes (see recipes.py). Lines that cannot be turned into an
+        # MC quantity are not deducted and are listed on Items & recipes.
+        from . import recipes as rcp
+        num = lambda v: rcp.num(v)
+        arts = {}
+        for code, a in self.am.iterrows():
+            arts[int(code)] = dict(name=a.get("MC Article Name"), unit=str(a.get("MC Unit") or "") if not pd.isna(a.get("MC Unit")) else "",
+                                   cost=num(a.get("Unit Cost")) if "Unit Cost" in self.am.columns else None,
+                                   prep=rcp.pct(a.get("Prep Loss %")) if "Prep Loss %" in self.am.columns and not pd.isna(a.get("Prep Loss %")) else None,
+                                   cook=rcp.pct(a.get("Cooking Loss %")) if "Cooking Loss %" in self.am.columns and not pd.isna(a.get("Cooking Loss %")) else None)
+        self.menu = rcp.read_menu(x.get("Menu"))
+        self.book = rcp.Book(rcp.read_recipe_rows(x.get("Recipes")), self.menu, arts, roll=self.roll)
+        self.recipes = self.book.per_serve()
         self.aliases = {norm(a): str(b) for a, b in x["RecipeAliases"].dropna().itertuples(index=False)}
         # count-sheet names
         self.countnames = {}
@@ -52,6 +57,11 @@ class Masters:
         cfg = x["POSConfig"]
         self.bar_over = [norm(v) for v in cfg["Bar over groups"].dropna()]
         self.all_over = self.bar_over + [norm(v) for v in cfg["Other over groups"].dropna()]
+        # a Kitchen outlet reads the food over-groups of the POS report (POSConfig "Kitchen over groups"; when that
+        # column is missing or empty: the "Other over groups", e.g. Food)
+        kit = [norm(v) for v in cfg["Kitchen over groups"].dropna()] if "Kitchen over groups" in cfg.columns else []
+        self.kitchen_over = kit or [norm(v) for v in cfg["Other over groups"].dropna()]
+        self.all_over += [k for k in self.kitchen_over if k not in self.all_over]
         self.subs = {norm(a): str(b) for a, b in cfg[["Subgroup header", "Line type"]].dropna().itertuples(index=False)}
         self.skip = [norm(v) for v in cfg["Skip rows starting with"].dropna()]
         self.count_sheet = x["CountSheet"] if "CountSheet" in x else pd.DataFrame({"Section": [], "Printed name": []})

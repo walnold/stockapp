@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% block content %}
+{% macro cell(x) %}{{ '' if x is none or x != x else fmtv(x) }}{% endmacro %}
+<h1>Review the recipes read from {{ j.fname }}</h1>
+<p class="muted">{{ drafts|length }} recipe(s) for <b>{{ j.rname }}</b>, saved into <code>{{ path.replace('\\','/').split('/')[-1] }}</code>.
+  Check each recipe against the PDF: the name must be the POS name, each ingredient needs its MC article (suggested by name – <b>check the
+  highlighted ones</b>), the quantity as written and the unit. Conversion blank = worked out from the units. Losses blank = the article's default.
+  A processed article "(PA)" without an MC article uses its own recipe (import it too, with what one batch makes). Untick a recipe to leave it out.
+  Nothing is saved until you press <b>Save</b>; every change is backed up first and recorded in the audit log.</p>
+{% for e in j.errors or [] %}<div class="note warn">{{ e }}</div>{% endfor %}
+{% if not drafts %}<div class="note">No recipes were found. <a href="{{ url_for('items', tab='import') }}">Try another reading</a> or type the recipes in under Recipes & menu.</div>{% else %}
+<datalist id="arts">{% for o in art_opts %}<option value="{{ o }}">{% endfor %}</datalist>
+<datalist id="pas">{% for n in pa_names %}<option value="{{ n }}">{% endfor %}</datalist>
+<form method="post">
+<input type="hidden" name="n" value="{{ drafts|length }}"><input type="hidden" name="source" value="PDF {{ j.fname }}">
+<p class="row"><button class="primary">Save the ticked recipes</button> <a href="#" onclick="document.querySelectorAll('.use').forEach(function(c){c.checked=false});return false">untick all</a> · <a href="#" onclick="document.querySelectorAll('.use').forEach(function(c){c.checked=true});return false">tick all</a></p>
+{% for d in drafts %}{% set i = loop.index0 %}{% set p = 'r' ~ i ~ '_' %}
+<div class="card" style="margin-bottom:12px">
+  <p class="row"><label class="inline"><input type="checkbox" class="use" name="{{ p }}use" value="1" {% if d.name not in saved %}checked{% endif %}> <b>Save this recipe</b></label>
+    {% if d.exists %}<span class="pill wait">replaces the existing recipe of this name</span>{% endif %}{% if d.name in saved %}<span class="pill ok">saved</span>{% endif %}</p>
+  <div class="grid g4">
+    <label style="grid-column:span 2">Item name (POS name) <input name="{{ p }}name" value="{{ d.name }}" required></label>
+    <label>Type <select name="{{ p }}type">{% for t in types %}<option {% if d.type==t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+    <label>Category <input name="{{ p }}category" value="{{ d.category }}"></label>
+    <label>Menu price (KES) <input name="{{ p }}price" value="{{ cell(d.price) }}"></label>
+    <label>Portions <input name="{{ p }}portions" value="{{ cell(d.portions) }}" placeholder="1"></label>
+    <label>PA: one batch makes <input name="{{ p }}yield_qty" value="{{ cell(d.yield_qty) }}"></label>
+    <label>… unit <input name="{{ p }}yield_unit" value="{{ d.yield_unit }}" placeholder="kg / l"></label>
+  </div>
+  <div class="twrap"><table class="data edit" id="rl{{ i }}"><thead><tr><th>Ingredient</th><th>MC article</th><th>Unit</th><th>Qty</th><th>Conversion</th><th>Prep loss %</th><th>Cooking loss %</th><th>Note</th><th>Check</th><th></th></tr></thead><tbody>
+  <tr class="tpl" style="display:none"><td><input name="{{ p }}ingredient[]" list="pas" disabled></td><td><input name="{{ p }}article[]" list="arts" size="34" disabled></td><td><input name="{{ p }}unit[]" size="5" disabled></td>
+    <td><input name="{{ p }}qty[]" size="5" disabled></td><td><input name="{{ p }}conv[]" size="6" placeholder="auto" disabled></td><td><input name="{{ p }}prep[]" size="3" disabled></td><td><input name="{{ p }}cook[]" size="3" disabled></td><td><input name="{{ p }}note[]" size="10" disabled></td><td></td><td><a href="#" data-delrow>✕</a></td></tr>
+  {% for l in d.lines %}
+  <tr{% if l.status != 'ok' %} style="background:var(--warnbg)"{% endif %}><td><input name="{{ p }}ingredient[]" list="pas" value="{{ l.ingredient }}"></td>
+    <td><input name="{{ p }}article[]" list="arts" size="34" value="{{ label.get(l.code, '') if l.code else '' }}"></td>
+    <td><input name="{{ p }}unit[]" size="5" value="{{ l.unit }}"></td><td><input name="{{ p }}qty[]" size="5" value="{{ cell(l.qty) }}"></td>
+    <td><input name="{{ p }}conv[]" size="6" placeholder="auto" value="{{ cell(l.conversion) }}" title="{{ l.mc_unit and ('MC unit: ' ~ l.mc_unit) }}"></td>
+    <td><input name="{{ p }}prep[]" size="3" value="{{ cell(l.prep) }}"></td><td><input name="{{ p }}cook[]" size="3" value="{{ cell(l.cook) }}"></td>
+    <td><input name="{{ p }}note[]" size="10" value="{{ l.note }}"></td>
+    <td class="muted" style="font-size:12px">{{ l.status }}{% if l.code and l.score < 1 %} ({{ (l.score*100)|round|int }} % match){% endif %}</td><td><a href="#" data-delrow>✕</a></td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  <p><a href="#" class="btn" data-addrow="rl{{ i }}">+ Add an ingredient</a></p>
+</div>
+{% endfor %}
+<p><button class="primary">Save the ticked recipes</button></p>
+</form>
+{% endif %}
+<p><a href="{{ url_for('items', tab='import') }}">Back to Import recipes</a> · <a href="{{ url_for('items', tab='costing') }}">Menu costing</a></p>
+{% endblock %}

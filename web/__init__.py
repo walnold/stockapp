@@ -66,7 +66,8 @@ def create_app():
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                       SESSION_COOKIE_NAME=os.environ.get("STOCK_SESSION_COOKIE", "").strip() or "session",
                       PERMANENT_SESSION_LIFETIME=number("STOCK_SESSION_HOURS", 12) * 60 * 60,
-                      SEND_FILE_MAX_AGE_DEFAULT=60 * 60 * 24)          # static files; app.css?v=… changes with each update
+                      SEND_FILE_MAX_AGE_DEFAULT=60 * 60 * 24,          # static files; app.css?v=… changes with each update
+                      MAX_FORM_PARTS=20000)                            # the recipe import review posts many fields
     if flag("STOCK_HTTPS"):
         app.config.update(SESSION_COOKIE_SECURE=True, PREFERRED_URL_SCHEME="https")
     if flag("STOCK_BEHIND_PROXY"):
@@ -79,6 +80,7 @@ def create_app():
     for mod in (views_auth, views_upload, views_reports, views_admin, views_items, views_scans):
         mod.register(app)
     views_reports.register_issues(app)
+    views_items.register_import(app)
 
     from klg_daily.auth import can
     from klg_daily.scans import cloud_ready
@@ -150,6 +152,13 @@ def create_app():
     @app.errorhandler(413)
     def too_big(e):
         return render_template("message.html", title="File too large", text=f"The file is larger than {max_mb} MB."), 413
+
+    from klg_daily.cli import MastersMissing
+
+    @app.errorhandler(MastersMissing)
+    def masters_missing(e):
+        log.error("%s", e)
+        return render_template("message.html", title="Master data file missing", text=str(e)), 500
 
     @app.errorhandler(500)
     def server_error(e):

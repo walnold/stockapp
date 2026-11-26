@@ -17,6 +17,7 @@ BAR_KINDS = {
     "Standard": "Normal bar – opening stock, MC movements, POS sales and counts",
     "Event": "Outside catering – no opening stock at the start of the month; works only when there are events",
     "Warehouse": "Virtual warehouse – opening stock and MC movements, no POS sales",
+    "Kitchen": "Kitchen / food store – opening stock, MC movements, counts; food sold on POS is taken from stock through the recipes",
 }
 
 def guess_kind(name):
@@ -25,6 +26,8 @@ def guess_kind(name):
         return "Event"
     if "virtual" in n or "warehouse" in n:
         return "Warehouse"
+    if "kitchen" in n:
+        return "Kitchen"
     return "Standard"
 
 def _now():

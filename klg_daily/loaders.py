@@ -208,8 +208,10 @@ def read_mc(path, masters):
     return lines, unknown
 
 # ---------------------------------------------------------------- POS
-def read_pos(path, masters):
-    """Symphony sales report (month to date). Returns item lines: item, line type (Customer/Staff/Cocktail), over, sub, qty, amount."""
+def read_pos(path, masters, kind="Standard"):
+    """Symphony sales report (month to date). Returns item lines: item, line type (Customer/Staff/Cocktail), over, sub, qty, amount.
+    A bar reads the bar over-groups (Spirits, Beers …); a Kitchen outlet reads the food over-groups (POSConfig)."""
+    groups = masters.kitchen_over if kind == "Kitchen" else masters.bar_over
     raw = pd.read_excel(path, header=None)
     hdr = next(i for i in range(5) if "name" in [norm(v) for v in raw.iloc[i].tolist()])
     cols = [norm(v) for v in raw.iloc[hdr].tolist()]
@@ -231,7 +233,7 @@ def read_pos(path, masters):
         if k in masters.subs:
             cur_s = nm
             continue
-        if norm(cur_o) not in masters.bar_over or _num(r[cq]) is None:
+        if norm(cur_o) not in groups or _num(r[cq]) is None:
             continue
         if any(k.startswith(e) for e in masters.skip):
             continue
@@ -246,7 +248,7 @@ def read_pos(path, masters):
 
 def usage_detail(lines, masters):
     """POS item lines -> one row per POS item and MC article it uses: item, line_type, code (rolled), source
-    (Customer / Staff / Cocktail / Staff Cocktail), items (POS quantity), per_item (MC units per item), qty (MC units).
+    (Customer / Staff / Cocktail / Staff Cocktail / Recipe – a menu item such as a dish, sold on a customer line), items (POS quantity), per_item (MC units per item), qty (MC units).
     Returns (detail DataFrame, unmapped list). explode_usage adds these rows up, so the two always agree."""
     rows, unmapped = [], []
     for r in lines.itertuples(index=False):
@@ -261,6 +263,12 @@ def usage_detail(lines, masters):
         else:
             who = "Staff" if r.line_type == "Staff" else "Customer"
             hit = masters.posmap.get((who, norm(r.item))) or masters.posmap.get(("Customer" if who == "Staff" else "Staff", norm(r.item)))
+            if (not hit or hit[0] is None) and has_recipe:          # a menu item (food) sold on a customer line: its recipe
+                if not masters.recipes[norm(rn)]:
+                    unmapped.append((r.item, "recipe has no usable ingredient lines", r.qty)); continue
+                for code, q in masters.recipes[norm(rn)]:
+                    rows.append((r.item, r.line_type, masters.roll(code), "Recipe", r.qty, q, r.qty * q))
+                continue
             if not hit or hit[0] is None:
                 unmapped.append((r.item, "no POS map", r.qty)); continue
             rows.append((r.item, r.line_type, masters.roll(hit[0]), who, r.qty, hit[1], r.qty * hit[1]))

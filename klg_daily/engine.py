@@ -51,7 +51,7 @@ def _grid(codes, days, start, opening, mc, usage, ct, counted_days, on_count, fu
         u = usage.copy(); u["date"] = pd.to_datetime(u["date"])
         g["sold"] = u.groupby(["code", "date"]).qty.sum().reindex(idx).fillna(0.0)
         g["sold_staff"] = u[u.source.isin(["Staff", "Staff Cocktail"])].groupby(["code", "date"]).qty.sum().reindex(idx).fillna(0.0)
-        g["sold_cocktail"] = u[u.source.isin(["Cocktail", "Staff Cocktail"])].groupby(["code", "date"]).qty.sum().reindex(idx).fillna(0.0)
+        g["sold_cocktail"] = u[u.source.isin(["Cocktail", "Staff Cocktail", "Recipe"])].groupby(["code", "date"]).qty.sum().reindex(idx).fillna(0.0)
     else:
         g["sold"] = g["sold_staff"] = g["sold_cocktail"] = 0.0
     op = pd.Series([opening.get(c, 0.0) for c in idx.get_level_values(0)], index=idx)
@@ -337,7 +337,7 @@ def sales_breakdown(store, masters, bar, upto, code):
     spirit = upb > 1
 
     def how(r):
-        if r.source == "Cocktail":
+        if r.source in ("Cocktail", "Recipe"):
             return "cocktail"
         if r.source == "Staff Cocktail":
             return "staff cocktail"
@@ -349,7 +349,7 @@ def sales_breakdown(store, masters, bar, upto, code):
     det["how"] = [how(r) for r in det.itertuples()] if len(det) else []
     labels = {"singles": "tots sold" if spirit else f"by the glass (in {unit.lower() or 'unit'}s)",
               "bottles": "bottles sold", "bottle_units": "tots in bottles sold" if spirit else f"{unit.lower() or 'unit'}s sold whole",
-              "cocktails": "in cocktails", "staff": "staff"}
+              "cocktails": "in recipes" if store.org.bar_kind(bar) == "Kitchen" else "in cocktails", "staff": "staff"}
     daily = pd.DataFrame()
     if len(det):
         f = lambda m_, col="qty": det[m_].groupby("date")[col].sum()

@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block content %}
+<h1>Reading the recipes</h1>
+<p class="muted">{{ j.fname }} – {{ j.total }} page(s), for {{ j.rname }}.</p>
+<div class="card" data-job="{{ jid }}" data-step="{{ url_for('recipe_import_step', jid=jid) }}" data-next="{{ url_for('recipe_import_review', jid=jid) }}">
+  <p class="ptext">{% if j.done %}Continuing after page {{ j.done }} of {{ j.total }}…{% else %}Starting…{% endif %}</p><div class="progress"><div style="width:{{ (100 * (j.done or 0) / (j.total or 1))|round }}%"></div></div>
+  <p class="muted">A few pages are read at a time (about 20–60 seconds each step), so a slow connection or a server restart does not lose
+    the work: keep this page open. If you close it, open this page again and it carries on from the last pages done.</p>
+  <p class="retry" hidden><button type="button" class="primary">Try again</button></p>
+</div>
+<p><a href="{{ url_for('items', tab='import') }}">Back to Import recipes</a></p>
+{% endblock %}
