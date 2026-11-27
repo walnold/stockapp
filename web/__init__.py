@@ -3,7 +3,7 @@ On a PC:            python run_web.py   (or double-click run_web.bat)
 On shared hosting:  passenger_wsgi.py (cPanel "Setup Python App") – see HOSTING.md
 Any other WSGI server (gunicorn, waitress, mod_wsgi):  wsgi:app"""
 import logging, os, secrets
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, url_for
 from dotenv import load_dotenv
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -82,7 +82,6 @@ def create_app():
     views_reports.register_issues(app)
     views_items.register_import(app)
 
-    from klg_daily.auth import can
     from klg_daily.scans import cloud_ready
     from klg_daily import mailer
 
@@ -96,20 +95,31 @@ def create_app():
         sel = core.selection() if me else None
         pages = []
         if me:
-            if can(me["role"], "upload"):
+            if core.can("upload"):
                 pages.append(("upload", "Upload"))
             pages += [("scans", "Count scans"), ("unit", "Unit summary"), ("summary", "Summary"), ("dayvar", "Day variance"),
                       ("article", "Article history"), ("notes", "Notes"), ("trend", "Trend"), ("issues", "Issues"), ("checks", "Data checks"), ("shifts", "Shifts"),
                       ("items", "Items & recipes")]
-            if me["role"] == "admin":
-                pages += [("audit", "Audit log"), ("users", "Users"), ("bars", "Restaurants & bars")]
+            pages.append(("profile_unit", "Unit profile"))
+            if core.can("audit"):
+                pages.append(("audit", "Audit log"))
+            if core.can("users"):
+                pages.append(("users", "Users"))
+            if core.can("roles"):
+                pages.append(("roles", "Roles"))
+            if core.can("unit") or core.can("units"):
+                pages.append(("bars", "Units & outlets"))
         rr = 0
-        if me and me["role"] == "admin":
+        if me and core.can("users"):
             rq = core.store().users.open_requests()
-            rr = len(rq) if not me["restaurant"] else int(((rq.restaurant == me["restaurant"]) & (rq.username != me["username"])).sum())
+            rr = len(rq) if me.get("head_office") else int(((rq.restaurant == me["restaurant"]) & (rq.username != me["username"])).sum())
         from klg_daily.org import BAR_KINDS
         import datetime as _dt
-        return dict(me=me, sel=sel, can=lambda a: bool(me and can(me["role"], a)), pages=pages, cloud_ready=cloud_ready(),
+        logo = None
+        if sel:
+            pr = core.store().org.profile(sel["rcode"]) or {}
+            logo = url_for("logo_unit", code=sel["rcode"], v=pr.get("profile_changed") or "") if pr.get("logo") else None
+        return dict(me=me, sel=sel, can=core.can, pages=pages, cloud_ready=cloud_ready(), unit_logo_url=logo,
                     tbl=core.table, chart=core.chart, fmtv=core.fmt_value, timedelta=_dt.timedelta, bar_kinds=BAR_KINDS, reset_requests=rr,
                     here=core.here(), static_v=static_v, mail_ready=mailer.configured())
 

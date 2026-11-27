@@ -63,7 +63,7 @@ def auto_notes(res, day, top=6, threshold=1.0):
     if res.get("kind") == "Warehouse":
         notes.append(("Warehouse", None, "Virtual warehouse – no POS sales: expected = opening + MC movements, so any variance is stock not posted on MC."
                       + (f" {res['pos_ignored']} POS lines loaded for this bar were not used." if res.get("pos_ignored") else "")))
-    elif res.get("kind") == "Event":
+    elif res.get("kind") in ("Event", "Event Kitchen"):
         notes.append(("Outside catering", None, "Each event must close back to zero: stock out = event sales + returns to stores. Anything left uncounted is treated as zero."))
     if sales < 10000 and res.get("kind") == "Standard":
         notes.append(("Trading", None, f"Very little was sold (KES {sales:,.0f}). Any stock that falls today is a direct loss – see 'stock fell with no sales'."))

@@ -7,7 +7,7 @@ from markupsafe import Markup
 from klg_daily import engine, notes as notes_mod, qa, unit, issues as issues_mod
 from klg_daily.cli import masters_for, masters_path, run_report
 from klg_daily.explain import explain_for_day
-from .core import (store, selection, masters, login_required, need, cached, compute, ok, warn, err, info, current_user, is_admin, WORK)
+from .core import (store, selection, masters, login_required, need, cached, compute, ok, warn, err, info, current_user, is_admin, can, WORK)
 from klg_daily.scans import safe
 
 
@@ -133,7 +133,7 @@ def register(app):
         if request.method == "POST":
             act = request.form.get("action")
             if act == "exclude":
-                need("admin")
+                need("masters")
                 _exclude_doc(request.form.get("doc"), request.form.get("why", "Opening split"))
                 return redirect(url_for("summary"))
             if act == "ask":
@@ -209,7 +209,9 @@ def register(app):
     def dayvar():
         sel = selection(); day = sel["day"]
         res = compute(); t = res["table"]
-        view = request.args.get("view", "mtd"); big = request.args.get("big", "1") == "1"
+        # a kitchen counts in kilos / litres, where less than 1 unit is still money (0.15 kg of fillet): show every variance
+        kitchen = store().org.bar_kind(sel["bar"]) in ("Kitchen", "Event Kitchen")
+        view = request.args.get("view", "mtd"); big = request.args.get("big", "0" if kitchen else "1") == "1"
         dd = None; asof = day
         if not t.empty:
             if view == "mtd":
@@ -229,7 +231,7 @@ def register(app):
                 dd = dd.sort_values("var_day_btl")
         from .views_shifts import on_shift
         shift_from, crew = on_shift(store(), sel, res)
-        return render_template("dayvar.html", page_title="Day variance", dd=dd, view=view, big=big, asof=asof, empty=t.empty,
+        return render_template("dayvar.html", page_title="Day variance", dd=dd, view=view, big=big, asof=asof, empty=t.empty, kitchen=kitchen,
                                shift_from=shift_from, crew=crew)
 
     # ------------------------------------------------------------------ article history
@@ -275,8 +277,8 @@ def register(app):
                 r = s.q("SELECT author FROM notes WHERE rowid=?", nid)
                 if r.empty:
                     err("Note not found.")
-                elif r.author.iloc[0] != me["username"] and me["role"] != "admin":
-                    err("Only the author or an admin can change this note.")
+                elif r.author.iloc[0] != me["username"] and not can("unit"):
+                    err("Only the author or the unit's admin can change this note.")
                 elif act == "edit":
                     s.edit_note(nid, request.form.get("text", "")); ok("Updated.")
                 elif act == "delete":

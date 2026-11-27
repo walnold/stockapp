@@ -2,11 +2,11 @@
 <h1>Summary – {{ sel.bar_label }}, {{ sel.day.strftime('%a %d %b %Y') }}</h1>
 {% for r in splits.itertuples() %}
 <div class="note warn"><b>{{ r.doc }}</b> (posted {{ r.posted }}, {{ r.type }}) looks like an <b>opening split</b>: {{ r.equal_to_opening }} of its {{ r.articles }} articles have exactly the quantity of the {{ r.bar_with_matching_opening }} opening count. The stock was already counted at opening, so this document counts it a second time – one bar shows an over, the other the same shortage.
-{% if me.role=='admin' %}<form method="post" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}">
+{% if can('masters') %}<form method="post" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}">
 <input type="hidden" name="why" value="Opening split: {{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count">
 <button>Exclude {{ r.doc }} for all bars of {{ sel.rcode }}</button></form>{% else %}<i>Ask an admin to confirm and exclude it.</i>{% endif %}</div>
 {% endfor %}
-{% if empty %}<div class="note">{{ 'No events this month yet.' if sel.kind=='Event' else 'No data for this bar and month yet.' }}</div>{% else %}
+{% if empty %}<div class="note">{{ 'No events this month yet.' if sel.kind in ('Event', 'Event Kitchen') else 'No data for this bar and month yet.' }}</div>{% else %}
 {% if not sm.day_counted %}
   {% if sm.asof %}<div class="note warn">No count loaded for <b>{{ sel.day.strftime('%a %d %b') }}</b>, so the day's own variance cannot be measured. The month to date is shown <b>as at the last count, {{ sm.asof.strftime('%a %d %b') }}</b>. Sales and MC movements after that count are picked up by the next count.</div>
   {% else %}<div class="note">No count loaded yet this month – expected stock is shown; the variance starts with the first count.</div>{% endif %}

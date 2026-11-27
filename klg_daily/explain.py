@@ -44,6 +44,7 @@ def explain_bar(res, sibling=None, threshold=1.0, days=None, entered=None):
     sib = sibling or {}
     entered = entered or {}          # {date: set of codes actually written on that day's count}
     out = []
+    kitchen = res.get("kind") in ("Kitchen", "Event Kitchen")        # food store: no kegs; usage comes from dish recipes
     want = set(days) if days else set(counted)
     for day in [d for d in counted if d in want]:
         i = counted.index(day)
@@ -63,7 +64,7 @@ def explain_bar(res, sibling=None, threshold=1.0, days=None, entered=None):
             m_code = mc[mc.code == r.code]
             m_today = m_code[m_code.date == pd.Timestamp(day)]
             # 1 keg not read
-            if str(unit).lower().startswith(("lit", "liter", "litre")) and (hist["count"].fillna(0) == 0).all():
+            if not kitchen and str(unit).lower().startswith(("lit", "liter", "litre")) and (hist["count"].fillna(0) == 0).all():
                 add("Keg not read", "high", f"No keg reading on any day; expected {r.expected:g} {unit}.",
                     "Take daily keg readings (dipstick or weight) – this is a missing reading, not a loss.")
             # 1b blank on today's count sheet (a blank line is read as zero)
@@ -154,8 +155,8 @@ def explain_bar(res, sibling=None, threshold=1.0, days=None, entered=None):
                     break
             # 11 recipe-driven
             if r.sold > 0 and r.sold_cocktail / r.sold >= 0.5:
-                add("Cocktail recipe quantity", "low" if abs(vb) < 2 else "medium",
-                    f"{r.sold_cocktail / r.sold:.0%} of today's usage comes from cocktail recipes ({r.sold_cocktail:g} of {r.sold:g}).",
+                add("Recipe quantity" if kitchen else "Cocktail recipe quantity", "low" if abs(vb) < 2 else "medium",
+                    f"{r.sold_cocktail / r.sold:.0%} of today's usage comes from {'dish' if kitchen else 'cocktail'} recipes ({r.sold_cocktail:g} of {r.sold:g}).",
                     "Check the recipe quantity for this ingredient " + ("(overstated)" if v > 0 else "(understated or over-pouring)") + ".")
             # 12 unmapped POS item with a similar name
             if v > 0 and unmapped:

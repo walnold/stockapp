@@ -24,7 +24,7 @@ Every command needs --user (password from the STOCK_PASSWORD environment variabl
 """
 import argparse, datetime as dt, getpass, os, sys
 import pandas as pd
-from .masters import Masters
+from .masters import Masters, norm
 from .store import Store, sha256
 from .auth import can, ROLES
 from . import loaders, engine, notes as notes_mod, report
@@ -88,10 +88,72 @@ def _print_mc_issues(iss):
     for r in iss.itertuples():
         print(f"  row {'' if pd.isna(r.row) else int(r.row)}: {r.date} {r.type} {r.doc} {r.article} {'' if r.qty is None or pd.isna(r.qty) else f'{r.qty:g}'} – {r.issue} -> {r.action}")
 
+def pos_report_checks(st, bar, kind, date, basis, lines):
+    """What the report says about itself (Business Dates, Revenue Centers) against what the upload claims."""
+    out = []
+    d0, d1 = lines.attrs.get("dates") or (None, None)
+    day = pd.Timestamp(date).date()
+    if d1 and d1 != day:
+        out.append(f"The report covers {d0:%d %b} – {d1:%d %b %Y}, but it is being loaded for {day:%d %b %Y} – check the trading day.")
+    if d0 and d1:
+        if basis == "MTD" and d0 == d1 and d0.day != 1:
+            out.append(f"The report covers one day only ({d0:%d %b}) – choose 'Day only', or export the report from the 1st.")
+        if basis == "MTD" and d0 != d1 and d0.day != 1:
+            out.append(f"A month-to-date report must start on the 1st; this one starts on {d0:%d %b}.")
+        if basis == "DAY" and d0 != d1:
+            out.append(f"The report covers {d0:%d %b} – {d1:%d %b}, not one day – choose 'Month to date'.")
+    out += revenue_centre_checks(st, bar, kind, lines)
+    return out
+
+
+def revenue_centre_checks(st, bar, kind, lines):
+    """Which kitchen's stock the food of the report belongs to. A unit can have several kitchens – the main kitchen
+    and e.g. an outside-catering kitchen with its own stock – each supplying the POS revenue centres set for it on
+    Units & outlets. A kitchen's report must cover exactly its revenue centres: one more counts another kitchen's food
+    twice, one less leaves food sold out of stock."""
+    from .org import is_kitchen, is_catering_rc, rc_norm
+    meta = lines.attrs.get("meta") or {}
+    rc_txt = meta.get("revenue centers") or meta.get("revenue centres") or ""
+    rcs = [x.strip() for x in rc_txt.split(",") if x.strip()]
+    rest = st.org.restaurant_of(bar)
+    kitchens = st.org.kitchens(rest) if rest else []
+    assign = {r: st.org.rc_kitchen(rest, r, kitchens) for r in rcs}              # revenue centre -> (kitchen key, name) | None
+    out = []
+    if is_kitchen(kind) and rcs:
+        mine = st.org.revenue_centres(bar)
+        own = [r for r, v in assign.items() if v and v[0] == bar]
+        other = [f"{r} (supplied by {v[1]})" for r, v in assign.items() if v and v[0] != bar]
+        no_ek = not any(kd == "Event Kitchen" for _, _, kd, _ in kitchens)
+        cat = [r for r, v in assign.items() if v is None and is_catering_rc(r) and no_ek and kind == "Kitchen"]
+        unowned = [r for r, v in assign.items() if v is None and r not in cat]
+        missing = [r for r in mine if rc_norm(r) not in {rc_norm(x) for x in rcs}]
+        if other:
+            out.append("This report includes revenue centres of another kitchen: " + ", ".join(other) + " – their food would be "
+                       "taken from this kitchen's stock as well. Export the report for this kitchen's revenue centres only: " + (", ".join(own) or "-") + ".")
+        if cat:
+            out.append("Outside catering has its own kitchen, but this report includes " + ", ".join(cat) + f" and {rest} has no Event Kitchen "
+                       "outlet yet: add one (e.g. 'Outside Catering Kitchen') on Units & outlets and export this kitchen's report without "
+                       "outside catering – otherwise the catering food is taken from this kitchen's stock.")
+        if unowned:
+            out.append("Revenue centres in this report that no kitchen is set to supply: " + ", ".join(unowned) +
+                       " – their food is taken from this kitchen's stock (set each kitchen's revenue centres on Units & outlets).")
+        if missing:
+            out.append("This kitchen supplies " + ", ".join(missing) + ", but the report does not include it – food sold there is not "
+                       "taken from stock. Export the report with all of: " + ", ".join(mine) + ".")
+        if not (other or cat or unowned or missing):
+            out.append(f"Food of {rc_txt} is taken from this kitchen's stock.")
+    elif not is_kitchen(kind) and lines.attrs.get("food_lines") and kitchens:
+        sup = sorted({v[1] for v in assign.values() if v}) or [kitchens[0][1]]
+        out.append(f"{lines.attrs['food_lines']} food item line(s) in this report are not counted at this bar: food comes out of the "
+                   f"kitchen's stock ({', '.join(sup)}) – load the food report there.")
+    return out
+
+
 def load_pos(m, st, bar, date, path, basis="MTD", name=None):
     """Returns (lines, warnings, replaced_lines)."""
-    lines = loaders.read_pos(path, m, st.org.bar_kind(bar))
-    warn = st.pos_check(bar, date, lines, basis)
+    kind = st.org.bar_kind(bar)
+    lines = loaders.read_pos(path, m, kind)
+    warn = pos_report_checks(st, bar, kind, date, basis, lines) + st.pos_check(bar, date, lines, basis)
     old = st.save_pos(bar, date, lines, name or os.path.basename(path), basis)
     st.audit(("RE-UPLOAD POS " if old else "UPLOAD POS ") + basis, bar, date, f"{len(lines)} lines" + (f"; replaced {old} lines (kept in history)" if old else "") +
              ("; WARNINGS: " + " | ".join(warn) if warn else ""), name or os.path.basename(path), sha256(path), len(lines), old)
@@ -139,8 +201,8 @@ def main(argv=None):
         st.user = a.user; st.audit("LOGIN FAILED", detail="command line"); sys.exit("Wrong user name or password, or user inactive.")
     st.user = me["username"]
     need = {"daily": "upload", "opening": "upload", "count": "upload", "mc": "upload", "pos": "upload", "clear": "clear", "newmonth": "upload",
-            "note": "note", "adduser": "admin", "ocr": "upload", "addrestaurant": "admin", "addbar": "admin", "assign": "admin", "bars": "view", "report": "view", "mccheck": "view", "ocrfix": "upload", "status": "view", "trend": "view", "audit": "view", "passwd": "view"}[a.command]
-    if not can(me["role"], need):
+            "note": "note", "adduser": "users", "ocr": "upload", "addrestaurant": "units", "addbar": "unit", "assign": "users", "bars": "view", "report": "view", "mccheck": "view", "ocrfix": "upload", "status": "view", "trend": "view", "audit": "view", "passwd": "view"}[a.command]
+    if not st.roles.can(me, need):
         st.audit("DENIED", a.bar, date, f"{a.command} needs {need}"); sys.exit(f"{me['username']} ({me['role']}) is not allowed to {a.command}.")
     main_admin = st.org.is_main_admin(me)
     if a.bar and not st.org.may_open(me, a.bar):
@@ -209,6 +271,12 @@ def main(argv=None):
         st.org.set_user_bars(target["username"], keys, st.user); st.audit("USER BARS CHANGED", detail=f"{target['username']}: {keys}"); print("Assigned."); return
     if a.command == "adduser":
         rest = (a.restaurant.upper() or None) if main_admin else me["restaurant"]
+        if a.role not in st.roles.assignable(me):
+            sys.exit(f"{me['username']} may not give the role '{a.role}'.")
+        if st.roles.info(dict(role=a.role))["head_office"]:
+            rest = None                                  # head office (TCS) roles belong to no unit
+        elif not rest:
+            sys.exit(f"'{a.role}' is a unit role: give --restaurant CODE")
         pw = os.environ.get("STOCK_NEW_PASSWORD") or getpass.getpass(f"Password for {a.new_user}: ")
         st.users.create(a.new_user, a.name, a.role, pw, st.user, rest, a.first, a.second, a.payroll, a.email)
         keys = [k.strip() for k in a.bars.split(",") if k.strip()]
@@ -217,13 +285,13 @@ def main(argv=None):
         st.audit("USER CREATED", detail=f"{a.new_user} ({a.role}, {rest or 'all restaurants'}; bars {keys})"); print("User created."); return
     if a.command == "passwd":
         target = (a.new_user or st.user).lower()
-        if target != st.user and me["role"] != "admin":
-            sys.exit("Only an admin can change another user's password.")
+        if target != st.user and not st.roles.can(me, "users"):
+            sys.exit("Only a user administrator can change another user's password.")
         st.users.set_password(target, os.environ.get("STOCK_NEW_PASSWORD") or getpass.getpass(f"New password for {target}: "))
         st.audit("PASSWORD CHANGED", detail=target); print("Password changed."); return
     if a.command == "audit":
-        if me["role"] != "admin":
-            sys.exit("Only admins can read the audit log.")
+        if not st.roles.can(me, "audit"):
+            sys.exit("Your role does not allow reading the audit log.")
         q = "SELECT * FROM audit WHERE 1=1" + ("" if main_admin else f" AND restaurant='{me['restaurant']}'") + (" AND bar=?" if a.bar else "") + (" AND ts >= ?" if a.date_from else "") + " ORDER BY ts"
         params = [p for p in (a.bar, a.date_from) if p]
         print(st.q(q, *params).to_string(index=False)); return

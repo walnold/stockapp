@@ -3,12 +3,12 @@
 <h2>Uploads by day</h2>
 {% set cov = res.get('coverage') %}
 {% if cov is not none and cov|length %}
-<p class="muted">What was loaded for each day of the month. A day without a count still shows the month to date as at the last count; a month-to-date POS report or MC export loaded later covers the days before it.{% if sel.kind=='Event' %} Outside catering: days with nothing loaded are days with no event.{% endif %}{% if sel.kind=='Warehouse' %} Virtual warehouse: no POS sales are expected.{% endif %}</p>
+<p class="muted">What was loaded for each day of the month. A day without a count still shows the month to date as at the last count; a month-to-date POS report or MC export loaded later covers the days before it.{% if sel.kind in ('Event', 'Event Kitchen') %} Outside catering: days with nothing loaded are days with no event.{% endif %}{% if sel.kind=='Warehouse' %} Virtual warehouse: no POS sales are expected.{% endif %}</p>
 {{ tbl(cov, wide=['missing']) }}{% endif %}
 {% if res.get('pos_ignored') %}<div class="note warn">{{ res.pos_ignored }} POS lines are loaded for this virtual warehouse; they are not used (a warehouse posts no sales).</div>{% endif %}
 <h2>Opening split documents</h2>
 {% if splits|length %}{% for r in splits.itertuples() %}<div class="note warn"><b>{{ r.doc }}</b> looks like an opening split ({{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count).
-{% if me.role=='admin' %}<form method="post" action="{{ url_for('summary') }}" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}"><input type="hidden" name="why" value="Opening split: {{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count"><button>Exclude {{ r.doc }} for all bars of {{ sel.rcode }}</button></form>{% endif %}</div>{% endfor %}
+{% if can('masters') %}<form method="post" action="{{ url_for('summary') }}" class="inline"><input type="hidden" name="action" value="exclude"><input type="hidden" name="doc" value="{{ r.doc }}"><input type="hidden" name="why" value="Opening split: {{ r.equal_to_opening }}/{{ r.articles }} articles equal the {{ r.bar_with_matching_opening }} opening count"><button>Exclude {{ r.doc }} for all bars of {{ sel.rcode }}</button></form>{% endif %}</div>{% endfor %}
 {{ tbl(splits) }}{% else %}<p class="muted">No MC document early in the month repeats an opening count (already-excluded documents are not shown).</p>{% endif %}
 <h2>MC file check – latest MC upload</h2>
 {% if fc|length %}<p class="muted">{{ fc.file.iloc[0] }}, loaded {{ fc.loaded_at.iloc[0] }} by {{ fc.username.iloc[0] }}: lines the reader corrected or could not use.</p>{{ tbl(fc.drop(columns=['bar']), wide=['issue','action']) }}

@@ -10,7 +10,7 @@
 <form method="get" class="row card">
   <label class="inline"><input type="radio" name="view" value="mtd" {% if view=='mtd' %}checked{% endif %}> Month to date (opening → this day)</label>
   <label class="inline"><input type="radio" name="view" value="day" {% if view=='day' %}checked{% endif %}> This day only</label>
-  <label class="inline"><input type="hidden" name="big" value="0"><input type="checkbox" name="big" value="1" {% if big %}checked{% endif %}> Only variances of 1 bottle equivalent or more</label>
+  <label class="inline"><input type="hidden" name="big" value="0"><input type="checkbox" name="big" value="1" {% if big %}checked{% endif %}> Only variances of {{ '1 kg / litre / piece' if kitchen else '1 bottle equivalent' }} or more</label>
   <button>Show</button>
 </form>
 <p class="muted">{% if view=='mtd' %}Month to date: opening + every MC movement and POS sale from the 1st up to this day = expected, against this day's count.{% else %}This day only: the movements of this day; Expected is still the month-to-date figure.{% endif %}</p>

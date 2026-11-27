@@ -2,6 +2,7 @@
 day variance = change in variance since the previous counted day."""
 import datetime as dt
 import pandas as pd
+from .org import is_kitchen, is_event
 from .loaders import explode_usage
 
 def month_start(d):
@@ -85,7 +86,7 @@ def compute(store, masters, bar, upto, full_count=True):
     kind = store.org.bar_kind(bar)
     op = store.q("SELECT code, SUM(qty) qty FROM counts WHERE bar=? AND kind='Opening' AND date=? GROUP BY code", bar, str(start))
     opening_source = f"Opening count {start}"
-    if op.empty and kind == "Event":   # outside catering: no stock is held between events, so each month starts at zero
+    if op.empty and is_event(kind):   # outside catering: no stock is held between events, so each month starts at zero
         opening_source = "No opening stock – outside catering starts each month at zero; stock comes in only for events"
     elif op.empty:                     # no opening loaded: continue from the last closing count of the previous month
         last = store.q("SELECT MAX(date) d FROM counts WHERE bar=? AND kind='Daily' AND date < ?", bar, str(start)).d.iloc[0]
@@ -123,7 +124,7 @@ def compute(store, masters, bar, upto, full_count=True):
     # a blank line on a full daily count means zero, but only for articles this bar actually counts
     # (counted at opening or on any day this month); articles never counted are reported as "not counted"
     on_count = (set(opening) | set(ct.loc[ct['qty'] > 0, 'code'])) & masters.counted_codes()
-    if kind == "Event":                # after an event every article that went out must be sold, returned or still counted
+    if is_event(kind):                 # after an event every article that went out must be sold, returned or still counted
         on_count = set(codes) & masters.counted_codes()
     t = _grid(sorted(codes), days, start, opening, mc, usage, ct, counted_days, on_count, full_count)
     if not t.empty:
@@ -167,7 +168,7 @@ def coverage(store, bar, start, upto, kind, counted_days):
         k = str(d); miss = []
         has_count = "Daily" in str(c.get(k, "")) or "Spot" in str(c.get(k, ""))
         active = has_count or k in mcd or k in pos
-        if kind == "Event" and not active:
+        if is_event(kind) and not active:
             rows.append(dict(date=d, count="", mc_lines=0, pos="", missing="", status="no event")); continue
         if not has_count:
             miss.append("count")
@@ -349,7 +350,7 @@ def sales_breakdown(store, masters, bar, upto, code):
     det["how"] = [how(r) for r in det.itertuples()] if len(det) else []
     labels = {"singles": "tots sold" if spirit else f"by the glass (in {unit.lower() or 'unit'}s)",
               "bottles": "bottles sold", "bottle_units": "tots in bottles sold" if spirit else f"{unit.lower() or 'unit'}s sold whole",
-              "cocktails": "in recipes" if store.org.bar_kind(bar) == "Kitchen" else "in cocktails", "staff": "staff"}
+              "cocktails": "in recipes" if is_kitchen(store.org.bar_kind(bar)) else "in cocktails", "staff": "staff"}
     daily = pd.DataFrame()
     if len(det):
         f = lambda m_, col="qty": det[m_].groupby("date")[col].sum()

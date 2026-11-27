@@ -25,7 +25,7 @@
 {% for r in pos_new.itertuples() %}<tr><td>{{ r.item }}</td><td>{{ r.line_type }}</td><td>{{ r.issue }}</td><td>{{ r.outlets }}</td><td class="num">{{ fmtv(r.qty) }}</td><td class="num">{{ fmtv(r.amount,'kes0') }}</td>
 <td>{% if editable %}
   {% if 'recipe' in r.issue %}
-    <a class="btn" href="{{ url_for('items', tab='recipes', new=r.item) }}">Create recipe</a>
+    <a class="btn" href="{{ url_for('items', tab='cocktails' if r.line_type in ('Cocktail', 'Staff') else 'food', new=r.item, ntype='Cocktail' if r.line_type in ('Cocktail', 'Staff') else 'Food') }}">Create recipe</a>
     <form method="post" class="inline row" style="margin-top:4px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="missing"><input type="hidden" name="item" value="{{ r.item }}">
       <input name="recipe" list="recipes" placeholder="or use the recipe of…" style="width:170px"><button>Use it</button></form>
   {% else %}
@@ -36,6 +36,28 @@
 {% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 <datalist id="recipes">{% for n in recipe_names %}<option value="{{ n }}">{% endfor %}</datalist>
+{% if editable %}{% set sug = ai_sug %}
+<div class="card" style="margin:10px 0">
+  <h3>Link these POS items with AI</h3>
+  <p class="muted">The POS names often differ from the recipe names (POS "600g Pork Ribs", recipe "Pork Ribs 600gms"). The AI compares the items
+    above with {{ rname }}'s recipes and article list, up to {{ ai_batch }} items a time (the biggest sellers first), and suggests the recipe or the
+    article and quantity for each. Nothing changes until you tick a suggestion and save it.</p>
+  <form method="post" class="row"><input type="hidden" name="tab" value="missing">
+    <button name="action" value="pos_ai" class="primary" {% if not ai_ready %}disabled title="no Anthropic API key on the server"{% endif %}>Suggest links with AI</button>
+    {% if sug %}<button name="action" value="pos_ai_clear">Clear the suggestions</button>{% endif %}</form>
+  {% if sug %}
+  <form method="post"><input type="hidden" name="action" value="pos_ai_save"><input type="hidden" name="tab" value="missing">
+  <div class="twrap"><table class="data"><thead><tr><th></th><th>POS item</th><th>Suggestion</th><th>Qty / item</th><th>Confidence</th><th>Why</th></tr></thead><tbody>
+  {% for k, x in sug.items() %}<tr{% if x.confidence != 'high' %} style="background:var(--warnbg)"{% endif %}>
+    <td>{% if x.recipe or x.code %}<input type="checkbox" name="pick" value="{{ k }}" {% if x.confidence == 'high' %}checked{% endif %}>{% endif %}</td>
+    <td>{{ x.item }} <span class="muted">({{ x.line_type }})</span></td>
+    <td>{% if x.recipe %}use the recipe <b>{{ x.recipe }}</b>{% elif x.code %}article <b>{{ x.code }} {{ x.article }}</b> ({{ x.unit }}){% else %}<span class="muted">nothing fits – create a recipe or map it by hand</span>{% endif %}</td>
+    <td>{% if x.code and not x.recipe %}<input name="qty_{{ k }}" value="{{ fmtv(x.qty) }}" size="4">{% endif %}</td>
+    <td>{{ x.confidence }}</td><td class="muted" style="font-size:12px">{{ x.reason }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <p><button class="primary">Save the ticked links</button> <span class="muted">High-confidence suggestions are ticked; check the others.</span></p>
+  </form>{% endif %}
+</div>{% endif %}
 <p class="muted">Qty = MC units per item sold: 1 for a tot or a bottle sold as a bottle; 25 (or 23/33) for a whole spirit bottle sold, when MC counts it in tots; 0.2 for a glass of wine (5 glasses a bottle).</p>
 {% else %}<p class="muted">Every POS item sold this month is set up.</p>{% endif %}
 
@@ -72,6 +94,15 @@
   </div>
   <button class="primary">{{ 'Save changes' if cur else 'Add article' }}</button> {% if cur or new %}<a href="{{ url_for('items', tab='articles') }}">New article instead</a>{% endif %}
 </form>
+{% if cur %}
+<form method="post" class="card form row" style="margin-bottom:14px"><input type="hidden" name="action" value="renumber"><input type="hidden" name="tab" value="articles">
+  <input type="hidden" name="code" value="{{ f['MC Article No'] }}">
+  <label>Change MC number of {{ f['MC Article No'] }}{% if 'PROVISIONAL' in (f.get('Note') or '') %} (provisional){% endif %} to
+    <input name="new_code" required inputmode="numeric" placeholder="the number in MC" style="width:160px"></label>
+  <button onclick="return confirm('Move {{ f['MC Article No'] }} to the new number in the articles, recipes, POS map, count names and the counts already stored for this unit?')">Change number</button>
+  <span class="muted">Recipes, POS map, count-sheet names and the counts already stored for this unit move with it.</span>
+</form>
+{% endif %}
 <datalist id="units">{% for u in units %}<option value="{{ u }}">{% endfor %}</datalist><datalist id="ogs">{% for u in overgroups %}<option value="{{ u }}">{% endfor %}</datalist><datalist id="sgs">{% for u in subgroups %}<option value="{{ u }}">{% endfor %}</datalist>
 <form method="get" class="row"><input type="hidden" name="tab" value="articles"><label>Edit an article <input name="code" list="arts" style="width:360px" placeholder="type a name or number"></label><button>Open</button></form>
 {% endif %}
@@ -96,18 +127,18 @@
 {% endif %}
 <h2>POS map ({{ pm|length }})</h2>{{ tbl(pm, filter=True, height=560) }}
 
-{% elif tab=='recipes' %}
+{% elif tab in ('recipes', 'food', 'cocktails') %}
 <div class="split">
 <div>
 {% if pick or new_name %}
   {% set cname = pick or new_name %}
-  <form method="post" class="card"><input type="hidden" name="action" value="recipe"><input type="hidden" name="tab" value="recipes">
-    <input type="hidden" name="old_name" value="{{ pick or '' }}"><input type="hidden" name="back" value="{{ url_for('items', tab='recipes', c=cname) }}">
+  <form method="post" class="card"><input type="hidden" name="action" value="recipe"><input type="hidden" name="tab" value="{{ tab }}">
+    <input type="hidden" name="old_name" value="{{ pick or '' }}"><input type="hidden" name="back" value="{{ url_for('items', tab=tab, c=cname) }}">
     <h3>{{ 'Edit recipe' if pick else 'New recipe' }}</h3>
     <div class="grid g4">
       <label style="grid-column:span 2">Item name (as on the POS report; a processed article ends in "(PA)") <input name="cocktail" value="{{ cname }}" required {% if not editable %}readonly{% endif %}></label>
       <label>Type <select name="rtype" id="rtype">{% for t in types %}<option {% if item.get('type')==t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
-      <label>Menu category <input name="category" list="cats" value="{{ item.get('category') or '' }}" placeholder="Main Courses, Classic Cocktails…"></label>
+      <label>Menu category <input name="category" list="cats" value="{{ item.get('category') or '' }}" placeholder="{{ 'Classic Cocktails, Signature Cocktails…' if tab=='cocktails' else 'Main Courses, Starters, Sides…' }}"></label>
       <label class="nopa">Menu price (KES, as charged) <input name="price" value="{{ fmtv(item.get('price')) }}"></label>
       <label class="nopa">Portions the recipe is for <input name="portions" value="{{ fmtv(item.get('portions')) }}" placeholder="1" title="Quantities written for 4 portions: enter 4 – each item sold takes a quarter"></label>
       <label class="onlypa">One batch makes (qty) <input name="yield_qty" value="{{ fmtv(item.get('yield_qty')) }}" placeholder="e.g. 2"></label>
@@ -149,25 +180,26 @@
     {{ tbl(cost_lines, height=420) }}
   </div>
   {% endif %}
-  {% if pick and editable %}<form method="post" style="margin-top:8px"><input type="hidden" name="action" value="recipe_delete"><input type="hidden" name="tab" value="recipes"><input type="hidden" name="cocktail" value="{{ pick }}">
+  {% if pick and editable %}<form method="post" style="margin-top:8px"><input type="hidden" name="action" value="recipe_delete"><input type="hidden" name="tab" value="{{ tab }}"><input type="hidden" name="cocktail" value="{{ pick }}">
     <button class="danger" onclick="return confirm('Delete the recipe {{ pick }}?')">Delete this recipe</button></form>{% endif %}
 {% else %}
   <div class="note">Pick an item on the right to view or edit its recipe{% if editable %}, start a new one below, or <a href="{{ url_for('items', tab='import') }}">read recipes from a PDF</a>{% endif %}.</div>
 {% endif %}
-{% if editable %}<form method="get" class="row card" style="margin-top:12px"><input type="hidden" name="tab" value="recipes"><label>New item <input name="new" required placeholder="name as on the POS report"></label>
-  <label>Type <select name="ntype">{% for t in types %}<option {% if t=='Food' %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label><button>Start</button></form>{% endif %}
+{% if editable %}<form method="get" class="row card" style="margin-top:12px"><input type="hidden" name="tab" value="{{ tab }}"><label>New {{ 'cocktail' if tab=='cocktails' else 'dish or processed article' if tab=='food' else 'item' }} <input name="new" required placeholder="name as on the POS report"></label>
+  {% if rtypes|length > 1 %}<label>Type <select name="ntype">{% for t in rtypes %}<option {% if loop.first %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>{% else %}<input type="hidden" name="ntype" value="{{ rtypes[0] }}">{% endif %}<button>Start</button></form>{% endif %}
 <h3>POS names that use another recipe</h3>
 {{ tbl(aliases, filter=True, height=260) }}
-{% if editable %}<form method="post" class="row" style="margin-top:6px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="recipes">
+{% if editable %}<form method="post" class="row" style="margin-top:6px"><input type="hidden" name="action" value="alias"><input type="hidden" name="tab" value="{{ tab }}">
   <label>POS name <input name="item" required></label><label>uses the recipe <input name="recipe" list="rnames" required></label><button>Save</button></form>{% endif %}
 </div>
 <div>
-  <h3>Recipes ({{ rlist|length }})</h3>
-  <p class="row">{% for t in [''] + types|list %}<a class="btn{{ ' primary' if want==t }}" href="{{ url_for('items', tab='recipes', type=t) }}">{{ t or 'All' }}</a> {% endfor %}</p>
+  <h3>{{ 'Cocktail recipes' if tab=='cocktails' else 'Food recipes' if tab=='food' else 'Recipes' }} ({{ rlist|length }})</h3>
+  {% if tab=='food' %}<p class="muted">Dishes sold on the POS and processed articles (PA) / sub-recipes made in the kitchen.</p>{% endif %}
+  {% if rtypes|length > 1 %}<p class="row">{% for t in [''] + rtypes|list %}<a class="btn{{ ' primary' if want==t }}" href="{{ url_for('items', tab=tab, type=t) }}">{{ t or 'All' }}</a> {% endfor %}</p>{% endif %}
   <datalist id="rnames">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
   <input class="tfilter" data-table="rlist" placeholder="Filter…">
   <div class="twrap" style="max-height:640px"><table class="data" id="rlist"><thead><tr><th>Item</th><th>Type</th><th>Lines</th></tr></thead><tbody>
-  {% for n, t, k in rlist %}<tr><td><a href="{{ url_for('items', tab='recipes', c=n) }}">{{ n }}</a></td><td>{{ t }}</td><td class="num">{{ k }}</td></tr>{% endfor %}
+  {% for n, t, k in rlist %}<tr><td><a href="{{ url_for('items', tab=tab, c=n) }}">{{ n }}</a></td><td>{{ t }}</td><td class="num">{{ k }}</td></tr>{% endfor %}
   </tbody></table></div>
 </div>
 </div>
@@ -178,25 +210,29 @@
   {% if nocost %}<b>{{ nocost }}</b> article(s) have no Unit Cost yet – add it under Articles (cost per MC unit, e.g. per Kilogram).{% endif %}</p>
 <p class="row">{% for t in [''] + types|list %}<a class="btn{{ ' primary' if want==t }}" href="{{ url_for('items', tab='costing', type=t) }}">{{ t or 'All' }}</a> {% endfor %}</p>
 {{ tbl(ct, filter=True, height=640, empty="No recipes yet.") }}
-<p class="muted">Open an item under <a href="{{ url_for('items', tab='recipes') }}">Recipes & menu</a> to see each line: quantity as written, loss, stock issued per portion and its cost.</p>
+<p class="muted">Open an item under <a href="{{ url_for('items', tab='food') }}">Food recipes</a> or <a href="{{ url_for('items', tab='cocktails') }}">Cocktail recipes</a> to see each line: quantity as written, loss, stock issued per portion and its cost.</p>
 
 {% elif tab=='import' %}
 <div class="grid g2">
 <form method="post" action="{{ url_for('recipe_import_start') }}" enctype="multipart/form-data" class="card">
-  <h3>Read recipes from a PDF</h3>
-  <p class="muted">Recipe cards for food, cocktails and processed articles (PA). Each recipe is read with its portions or batch yield, price and every
-    ingredient (quantity and unit as written, (PA) marks, losses stated on the card). You then check each recipe and the MC article each
-    ingredient is matched to, and save the ones you want into <b>{{ rname }}</b>'s master data (<code>{{ path.replace('\\','/').split('/')[-1] }}</code>).</p>
-  <label>Recipe PDF <input type="file" name="pdf" accept=".pdf" required></label>
-  <p><label class="inline"><input type="radio" name="mode" value="ai" checked> Read with AI (typed or scanned PDFs; {{ per }} page(s) per step, model {{ model }})</label><br>
-     <label class="inline"><input type="radio" name="mode" value="text"> Read the PDF's text, no AI (typed PDFs only – simple layouts; check everything)</label></p>
+  <h3>Read recipes from a PDF or Excel file</h3>
+  <p class="muted">Recipe cards for food, cocktails and processed articles (PA), as a PDF or an Excel workbook (.xlsx, .xls, .csv). Each recipe is
+    read with its portions or batch yield, price and every ingredient (quantity and unit as written, (PA) / (SR) marks, losses stated on the card).
+    You then check each recipe and the MC article each ingredient is linked to, and save the ones you want into <b>{{ rname }}</b>'s master data
+    (<code>{{ path.replace('\\','/').split('/')[-1] }}</code>). The MC "Recipes Detailed" report and the kitchen menu-costing workbook are read exactly, without AI.</p>
+  <label>Recipe file <input type="file" name="pdf" accept=".pdf,.xlsx,.xlsm,.xls,.csv" required></label>
+  <p><label class="inline"><input type="radio" name="mode" value="ai" checked> Read with AI (typed or scanned PDFs: {{ per }} page(s) per step; workbooks: one sheet at a time; model {{ model }})</label><br>
+     <label class="inline"><input type="radio" name="mode" value="text"> Read the file's text, no AI (known layouts and simple typed cards; check everything)</label></p>
+  <p><label class="inline"><input type="checkbox" name="link" value="1" checked> <b>Link the ingredients with AI</b>: every ingredient without a sure match by name is
+    given to the AI with {{ rname }}'s article list and recipes, which picks the MC article (or the sub-recipe) it is. Each AI link is marked on the
+    review page – check them before saving.</label></p>
   {% if not has_key %}<label>Anthropic API key (not stored after the reading) <input name="key" type="password" autocomplete="off"></label>{% endif %}
   {% if editable %}<button class="primary">Read the PDF</button>{% endif %}
 </form>
 <div class="card">
   <h3>Or type a recipe in</h3>
-  <p class="muted">Recipes & menu → <i>New item</i>: name, type (Food, Cocktail or PA), price, portions, then one line per ingredient.</p>
-  <form method="get" class="row"><input type="hidden" name="tab" value="recipes"><input name="new" required placeholder="item name"><select name="ntype">{% for t in types %}<option {% if t=='Food' %}selected{% endif %}>{{ t }}</option>{% endfor %}</select><button>Start</button></form>
+  <p class="muted">Food recipes or Cocktail recipes → <i>New …</i>: name, type (Food, Cocktail or PA), price, portions, then one line per ingredient.</p>
+  <form method="get" class="row"><input type="hidden" name="tab" value="food"><input name="new" required placeholder="item name"><select name="ntype">{% for t in types %}<option {% if t=='Food' %}selected{% endif %}>{{ t }}</option>{% endfor %}</select><button>Start</button></form>
   <h3 style="margin-top:14px">How losses work</h3>
   <p class="muted">Recipes give the prepared (net) weight. What leaves the store is net ÷ yield, yield = (1 − prep loss) × (1 − cooking loss).
     Shrimp 300 g with a 60 % loss: 300 ÷ 0.4 = 750 g. Beef 200 g cooked, 30 % deboning and 25 % cooking shrinkage: 200 ÷ (0.7 × 0.75) = 381 g.

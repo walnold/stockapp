@@ -161,6 +161,13 @@ def cmd_copy_sqlite(a):
 
 
 # ---------------------------------------------------------------------------------------------------- users
+def cmd_roles(a):
+    st = store()
+    r = st.roles.list()
+    r["outlets"] = r.all_outlets.map(lambda x: "all" if x else "assigned")
+    print(r[["role_key", "label", "scope", "outlets", "perms", "users"]].to_string(index=False))
+
+
 def cmd_user_list(a):
     st = store()
     u = st.org.users_visible_to({"username": "terminal", "role": "admin", "restaurant": ""})
@@ -175,8 +182,15 @@ def cmd_user_add(a):
     st = store()
     user = a.username.strip().lower()
     rest = check_restaurant(st, a.restaurant)
-    if a.role != "admin" and not rest:
-        sys.exit("--restaurant is required for controllers and viewers")
+    if a.role == "admin" and rest:
+        a.role = "unit_admin"                     # before roles existed: an admin of a restaurant
+    ri = st.roles.get(a.role)
+    if not ri:
+        sys.exit(f"Unknown role '{a.role}'. Roles: {', '.join(st.roles.keys())} (python manage.py roles)")
+    if ri["scope"] == "head_office":
+        rest = None
+    elif not rest:
+        sys.exit(f"--restaurant is required for the unit role '{a.role}'")
     if st.users.get(user):
         sys.exit(f"User '{user}' already exists - use: python manage.py user edit {user}  /  user reset {user}")
     keys = [k.strip() for k in (a.bars or "").split(",") if k.strip()]
@@ -196,9 +210,9 @@ def cmd_user_add(a):
         first, second = a.name.split(" ", 1) if " " in a.name else (a.name, "")
     pw = secrets.token_urlsafe(24) if a.invite else ask_password(user)
     st.users.create(user, "", a.role, pw, "terminal", rest or None, first or "", second or "", a.payroll, a.email)
-    if keys and a.role != "admin":
+    if keys and not ri["all_outlets"]:
         st.org.set_user_bars(user, keys, "terminal")
-    kind = (f"restaurant admin of {rest}" if rest else "main admin (all restaurants)") if a.role == "admin" else f"{a.role} of {rest}"
+    kind = f"{ri['label']} (head office, all units)" if ri["scope"] == "head_office" else f"{ri['label']} of {rest}"
     st.audit("USER CREATED", detail=f"{user} ({kind}; bars {keys}; payroll {a.payroll or '-'}; e-mail {a.email or '-'}) via terminal")
     print(f"Created '{user}' as {kind}" + (f" with bars {', '.join(keys)}." if keys else "."))
     if a.invite:
@@ -298,6 +312,7 @@ def main(argv=None):
     p = sub.add_parser("check", help="what works on this server"); p.add_argument("--ai", action="store_true", help="also call the AI service once")
     p.set_defaults(fn=cmd_check)
     sub.add_parser("init-db", help="create / upgrade the tables").set_defaults(fn=cmd_init_db)
+    sub.add_parser("roles", help="list the roles and what they may do").set_defaults(fn=cmd_roles)
     p = sub.add_parser("copy-sqlite", help="copy a SQLite database into DATABASE_URL")
     p.add_argument("--from", dest="src"); p.add_argument("--replace", action="store_true"); p.set_defaults(fn=cmd_copy_sqlite)
 
@@ -305,12 +320,12 @@ def main(argv=None):
     pu.add_parser("list").set_defaults(fn=cmd_user_list)
     p = pu.add_parser("add")
     p.add_argument("username"); p.add_argument("--first"); p.add_argument("--second"); p.add_argument("--name", default="", help="older form: full name")
-    p.add_argument("--payroll"); p.add_argument("--email"); p.add_argument("--role", default="controller", choices=ROLES)
+    p.add_argument("--payroll"); p.add_argument("--email"); p.add_argument("--role", default="controller", help="role key (python manage.py roles); built-in: " + ", ".join(ROLES))
     p.add_argument("--restaurant", default=""); p.add_argument("--bars", default="", help='comma separated bar keys, e.g. "Main,Garden"')
     p.add_argument("--invite", action="store_true", help="e-mail a link to choose the password"); p.set_defaults(fn=cmd_user_add)
     p = pu.add_parser("edit")
     p.add_argument("username"); p.add_argument("--first"); p.add_argument("--second"); p.add_argument("--payroll"); p.add_argument("--email")
-    p.add_argument("--role", choices=ROLES); g = p.add_mutually_exclusive_group(); g.add_argument("--active", action="store_true"); g.add_argument("--inactive", action="store_true")
+    p.add_argument("--role", help="role key"); g = p.add_mutually_exclusive_group(); g.add_argument("--active", action="store_true"); g.add_argument("--inactive", action="store_true")
     p.set_defaults(fn=cmd_user_edit)
     p = pu.add_parser("reset"); p.add_argument("username"); p.set_defaults(fn=cmd_user_reset)
     p = pu.add_parser("reset-link"); p.add_argument("username"); p.set_defaults(fn=cmd_user_reset_link)

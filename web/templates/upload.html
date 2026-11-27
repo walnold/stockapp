@@ -13,7 +13,7 @@
       <small>Daily = closing count of this day. Opening = month opening (saved on the 1st). Spot = check count of a few items.</small>
       <label style="margin-top:8px">Template column (bar daily template only)
         <select name="column"><option value="close">close – C.Stock (Actual)</option><option value="open">open – O. Stock</option></select></label>
-      {% if sel.kind == 'Event' %}<p class="muted">Outside catering: count the stock as it goes out to the event (Spot or Daily on the event day) and the closing stock immediately after the event (Daily). There is no opening stock at the start of the month.</p>{% endif %}
+      {% if sel.kind in ('Event', 'Event Kitchen') %}<p class="muted">Outside catering: count the stock as it goes out to the event (Spot or Daily on the event day) and the closing stock immediately after the event (Daily). There is no opening stock at the start of the month.</p>{% endif %}
     </div>
     <div class="form">
       <label>MC movement export – month to date<input type="file" name="mc" accept=".xlsx,.xls,.xlsm"></label>
@@ -23,7 +23,9 @@
       {% if sel.kind == 'Warehouse' %}
         <div class="note">Virtual warehouse – no POS sales. Expected stock = opening + MC movements.</div>
       {% else %}
-      <label>POS sales report{% if sel.kind=='Event' %} (event sales){% endif %}<input type="file" name="pos" accept=".xlsx,.xls"></label>
+      <label>POS sales report{% if sel.kind in ('Event', 'Event Kitchen') %} (event sales){% endif %}<input type="file" name="pos" accept=".xlsx,.xlsm,.xls,.csv"></label>
+      <small class="muted">Simphony daily sales, Menu Engineering or Sales Mix report exported to Excel – the table is found under the title and chart block.
+        {% if sel.kind in ('Kitchen', 'Event Kitchen') %}This kitchen reads the <b>Food</b> groups. Load the report of exactly the revenue centres it supplies{% if kitchen_rcs %}: <b>{{ kitchen_rcs|join(', ') }}</b>{% else %}: <b>{{ kitchen_default }}</b>{% if sel.kind == 'Kitchen' %} – outside catering has its own kitchen{% endif %}{% endif %}.{% endif %}</small>
       <label>POS report covers</label>
       <label class="inline"><input type="radio" name="basis" value="MTD" checked> Month to date (as at end of this day)</label><br>
       <label class="inline"><input type="radio" name="basis" value="DAY"> This day only</label>
@@ -77,7 +79,7 @@ Check the lines against the page images, correct anything, then save it as the d
 </details>
 {% endif %}
 <details class="box"><summary>Start a new month</summary>
-  {% if sel.kind == 'Event' %}<p class="muted">Outside catering starts each month with no opening stock – nothing to carry forward. If stock really is held over, upload it as an Opening count.</p>{% endif %}
+  {% if sel.kind in ('Event', 'Event Kitchen') %}<p class="muted">Outside catering starts each month with no opening stock – nothing to carry forward. If stock really is held over, upload it as an Opening count.</p>{% endif %}
   <p>The opening stock for <b>{{ ms.strftime('%B %Y') }}</b> is the closing count of the last day of the previous month. If no opening is loaded, the app uses that closing count automatically; you can also save it explicitly here, or upload a count with type <b>Opening</b>.</p>
   {% if last_close %}<form method="post" action="{{ url_for('upload_newmonth') }}"><button>Use the {{ last_close }} closing count as the {{ ms.strftime('%d %b %Y') }} opening</button></form>
   {% else %}<p class="muted">No daily count from an earlier date in the database yet.</p>{% endif %}

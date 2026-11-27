@@ -89,3 +89,5 @@ table.data td.mid,table.data th.mid{min-width:170px}
   .tfilter{width:100%}
 }
 table.data tr.total td{font-weight:700;border-top:2px solid #9fb0ba;background:#f3f6f8}
+
+.unitlogo{display:block;margin:0 0 8px}.unitlogo img{max-width:100%;max-height:64px;display:block;background:#fff;border-radius:4px;padding:3px}

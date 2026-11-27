@@ -8,7 +8,7 @@ Settings and keys live in **.env** (copy `.env.example`; every setting is explai
 MariaDB / MySQL, otherwise SQLite `data/stock.db`), e-mail for password reset links (`MAIL_*`), `ANTHROPIC_API_KEY`,
 `CLOUDINARY_URL`, `STOCK_HOST`, `STOCK_PORT`. `python manage.py check` shows what works.
 
-Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Shifts · Items & recipes (incl. food recipes, menu costing, recipe PDF import) · Audit log · Users · Restaurants & bars. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
+Pages: Upload · Count scans · Unit summary · Summary · Day variance · Article history · Notes · Trend · Issues · Data checks · Shifts · Items & recipes (incl. food recipes, menu costing, recipe PDF import) · Audit log · Users · Units & outlets · Unit profile · Roles. Command line: `python -m klg_daily …` (loading files, reports); server tasks (users, database, e-mail test) are in `python manage.py`. See UPDATE\_README.txt for what is new.
 
 The examples below use a restaurant with code `ABC` and the bars *Main Bar* and *Pool Bar* (bar keys `ABC-Main Bar`,
 `ABC-Pool Bar`), and the user `jsmith`. Use your own codes, bar keys and user names – `python manage.py user list` shows them.
@@ -95,14 +95,14 @@ controls the server, which is why the app folder and the data folder must be rea
 
 The app holds any number of **restaurants** (or units), each with its own **bars**. Pick the restaurant and bar in the sidebar; you only see the ones you are allowed to.
 
-| User | Sees / can do |
-| :---- | :---- |
-| **Main admin** (admin with no restaurant) | every restaurant and bar; creates restaurants and bars; manages all users; full audit log |
-| **Restaurant admin** (admin linked to one restaurant) | all bars of that restaurant; adds or closes its bars; manages its users; audit log of that restaurant only |
-| **Controller** | uploads, counts, notes – only on the bars assigned to them |
-| **Viewer** | read only – only on the bars assigned to them |
+What a user sees and may do depends on their **role** (next section). Head-office (TCS) roles see every unit; unit roles see
+their own unit – every outlet of it, or only the outlets assigned to them. The *Audit log*, *Users*, *Roles* and *Units & outlets*
+pages appear only for roles that have that permission.
 
-The **Audit log**, **Users** and **Restaurants & bars** pages are shown to admins only.
+**Unit profile** (sidebar): name, registered name, address, town, phone, e-mail, unit manager, KRA PIN / VAT number, opening
+hours, a description and the unit's **logo** (PNG, JPG, WEBP or GIF up to 2 MB; it is re-drawn as a PNG of at most 600 px and
+shown at the top of every page of that unit). Everyone in the unit can read it; the unit's admin and head office change it.
+Every change is in the audit log.
 
 * *Restaurants & bars* page: the main admin adds a restaurant with its bars in one step (e.g. code `ABC`, name `ABC Restaurant`, bars `Main Bar, Pool Bar`); restaurant admins add bars to their own restaurant. Each bar has a type – *Standard*, *Event* (outside catering: no opening stock, works only when there are events) or *Warehouse* (opening stock and MC movements, no POS sales). A bar can be closed (hidden) and reopened – its data is kept.
 * *Users* page: create a user, choose role, restaurant and bars; change details, role, bars, status or password later.
@@ -114,11 +114,46 @@ The **Audit log**, **Users** and **Restaurants & bars** pages are shown to admin
 
 **First run:** the app asks you to create the administrator (user name, first and second name, payroll number, e-mail, password of 8+ characters) – or create it on the server with `python manage.py user add … --role admin`. After that everyone logs in with their own account (user name or e-mail address). Passwords are stored only as salted hashes; reset links only as hashes of the link.
 
-| Role | Can |
+**Roles** (page *Roles*). A role is a set of permissions and where it applies:
+
+| Permission | Allows |
 | :---- | :---- |
-| **admin** | everything, plus users, restaurants/bars and the audit log (main admin: all restaurants; restaurant admin: own restaurant) |
-| **controller** | upload counts / MC / POS, re-upload, clear a day, start a new month, write and edit notes – on assigned bars |
-| **viewer** | view summaries, variances, trends and notes; download reports – on assigned bars |
+| view | reports of the outlets the user can see |
+| note | notes on days and articles |
+| upload | counts, MC movements, POS reports, count scans |
+| clear | clear or re-load a day |
+| masters | articles, recipes, menu, POS map; recipe import; excluding MC documents |
+| shifts | allocating shifts; staff and departments |
+| audit | the audit log and change history |
+| users | adding and changing users |
+| unit | unit profile and logo, outlets; other people's notes |
+| roles | roles and what they may do |
+| units | adding new units (head office only) |
+
+Built-in roles (all can be changed on the *Roles* page, except that the system administrator always has everything):
+
+| Role | Belongs to | Outlets | Permissions |
+| :---- | :---- | :---- | :---- |
+| System administrator (TCS) | head office | every unit | all |
+| TCS board member | head office | every unit | view, note, audit |
+| TCS cost controller | head office | every unit | view, note, upload, clear, masters, audit |
+| Unit admin | one unit | all of it | view, note, upload, clear, masters, shifts, audit, users, unit, roles |
+| Unit manager | one unit | all of it | view, note, shifts, audit |
+| Cost control | one unit | all of it | view, note, upload, clear, masters |
+| Stock controller | one unit | assigned | view, note, upload, clear, masters |
+| Bar attendant | one unit | assigned | view, note |
+| Viewer | one unit | assigned | view |
+
+* **Head office** (system administrator) adds roles (name, head office or unit, every outlet or assigned outlets, permissions)
+  and changes what each role may do. A role still given to users cannot be deleted.
+* **Per unit**: the *Roles* page also sets what each unit role may do **in one unit** (e.g. bar attendants who upload their own
+  counts at RCH only). A unit's admin can do this for their unit, but cannot give a permission they do not have themselves;
+  *Back to the default* removes the unit's own setting. Head-office roles are the same in every unit.
+* **Users**: head office gives any role; a unit's admin only unit roles whose permissions they hold themselves, only in their
+  unit, and cannot change a user whose role can do more than theirs. Every role change is in the audit log.
+* Users from before roles existed keep their access: an admin of a restaurant became that unit's **Unit admin**, the admin
+  without a restaurant the **System administrator**, controllers and viewers stay as they were.
+* Terminal: `python manage.py roles` lists the roles; `python manage.py user add … --role unit_manager --restaurant RCH`.
 
 **Audit log**: every login and failed login, upload, **re-upload**, clear, new-month opening, note added / edited / deleted, report downloaded, user created or changed and denied action – with the user, date and time, bar, trading day, file name, the file's SHA-256 fingerprint (proves which exact file was used), lines loaded and lines replaced. Filter by user, bar and date, and download it as CSV.
 
@@ -225,6 +260,36 @@ Reports are written to `reports/<bar>_<date>.xlsx`.
   - a gap of one or more days → those days' sales are booked on the day of this report;
   - the first report of the month on a date after the 1st → all sales since the 1st are booked on that day.
 * Re-uploading a day's report replaces it, and the following day's sales are recalculated automatically.
+* **Which Simphony reports**: the daily sales report, **Menu Engineering** and **Sales Mix**, exported to Excel (.xlsx / .xls) or CSV.
+  These exports start with a title block (Business Dates, Locations, Revenue Centers, Menu Items …) and a chart or summary block
+  (the Star / Puzzle / Plow Horse / Dog quadrants, a Major Group list), with notes and chart labels below or beside the table.
+  The real data starts at the first row with both a **Name** and a **Quantity Sold** heading (row 302 in the RCH Menu Engineering
+  export); only Name, Quantity Sold and Sales Net VAT are read under it. Major groups (Food, Spirits …) and family groups
+  (Main Courses, Staff Meals …) are told from items by the report's bold print; in a file without it (CSV, .xls), by the report's
+  order – a family's items add up to the family's total – and by the group names in POSConfig. The POS number in brackets
+  ("600g Pork Ribs (11090005)") is dropped. Families with "Staff" in their name are staff sales; "IT Test" lines are left out.
+* The report checks itself: its **Business Dates** must end on the trading day it is loaded for (and start on the 1st for a
+  month-to-date report, or be one day for *This day only*); the **Revenue Centers** it covers are shown when it is loaded at a kitchen.
+* **Kitchens and revenue centres.** All food sold at a POS revenue centre comes out of one kitchen's stock. Usually one kitchen
+  supplies the whole unit (restaurant, bars, Bolt, Glovo, outside catering, staff meals): load the report of **all revenue centres**
+  at the *Kitchen* outlet – it reads the Food groups. A bar reads only its drinks groups; when its report also holds food, the
+  upload says which kitchen the food belongs to.
+* **Outside catering always has its own kitchen.** It is an outlet of type **Event Kitchen** (e.g. *Outside Catering Kitchen*): it
+  reads the Food groups like a kitchen and, like outside catering, starts each month with no opening stock and only works on event
+  days. Adding an outside-catering outlet to a unit that runs a kitchen adds its kitchen too; *Units & outlets* offers a button for
+  outside catering that has none yet. Without any setting, the outside-catering revenue centre (a name with *catering*, *outside* or
+  *event*) is supplied by the Event Kitchen and every other revenue centre by the main kitchen; on *Units & outlets → Kitchens and
+  the revenue centres they supply* a kitchen's revenue centres can be set by hand instead (names as on the Simphony report, e.g.
+  *RCH - Hub Restaurant, RCH - Bolt, RCH - Glovo, RCH - Staff*). The main kitchen loads the food report **without** outside
+  catering; the catering kitchen loads the outside-catering report. The upload warns when a
+  report includes another kitchen's revenue centre (its food would come out of both kitchens' stock), when one of the kitchen's
+  revenue centres is missing, and when a unit with several kitchens has not set them; a revenue centre given to two kitchens is
+  warned when saving.
+* **POS names → recipes.** POS names rarely equal recipe names. *Items & recipes → Not set up* lists every POS item sold this month
+  that the report cannot use; **Suggest links with AI** sends them (biggest sellers first, `STOCK_LINK_BATCH` at a time) with the
+  unit's recipes and articles, and the AI suggests the recipe (saved as a recipe alias) or the article and quantity per item
+  (saved in the POS map). Tick the right ones and save; nothing changes before that. RCH's POS names from the November Menu
+  Engineering report are already linked (114 aliases).
 
 ## Automatic observations
 
@@ -244,7 +309,7 @@ counts), but its POS report is read for the **food** over-groups (POSConfig → 
 such as Food when that column is missing). Each dish sold takes its ingredients out of stock through its recipe. Staff meals with a
 recipe do the same.
 
-**Recipes & menu** (*Items & recipes*). One recipe per POS item, of three types:
+**Food recipes** and **Cocktail recipes** (*Items & recipes*, two tabs; Food recipes also holds the processed articles). One recipe per POS item, of three types:
 
 | Type | What it is |
 | :---- | :---- |
@@ -267,16 +332,57 @@ issued      = net ÷ yield ÷ portions
 * **Processed articles (PA).** An ingredient named like *Tomato Sauce (PA)*, with no MC article, uses the PA's own recipe. 100 g of a
   sauce whose batch makes 2 kg takes 1/20 of every ingredient of the batch. A PA can use other PAs. If the PA is itself an MC article
   (e.g. made by a central kitchen and transferred), choose that article on the line instead.
+* **Standard recipes (SR).** A line marked *(SR)*, such as *Chips (SR)*, *Ugali (SR)* or *Rice (SR)*, with no MC article, uses the
+  recipe of that name, even when it is a dish sold on its own. Used by the **portion** (1 Portion of *Chips Accompaniment*, which makes
+  4 portions = ¼ of its ingredients) or by **weight** when the recipe says what one batch makes (0.2 kg of *Kachumbari*, batch 11 kg).
 * A line with no MC article (e.g. a garnish nobody issues) is kept but **not deducted**, and is listed under *Menu costing*.
 
 **Menu costing.** For each item: cost of one portion (ingredients as issued × the article's **Unit cost** per MC unit), menu price,
 price excl. VAT and levy (÷ 1.18), cost % and gross profit. Each recipe page shows the same for every line. A PA shows the cost of one batch.
 
-**Reading recipes from a PDF** (*Items & recipes → Import recipes*). Upload the recipe cards (food, cocktails, PA).
+**Reading recipes from a PDF or Excel file** (*Items & recipes → Import recipes*). Upload the recipe cards (food, cocktails, PA)
+as a PDF, an Excel workbook (.xlsx, .xlsm, .xls) or a CSV file. A workbook is read one sheet (or part of a long sheet,
+`STOCK_RECIPE_ROWS` rows) per step; the sheet name is taken as the menu section.
+* **Link the ingredients with AI** (ticked by default). After reading, every ingredient without an exact name match is sent to the AI
+  together with the unit's article list (number, name, stock unit, group) and its recipes, in batches of `STOCK_LINK_BATCH`. The AI
+  picks the MC article that is the same product, or the sub-recipe a "(PA)/(SR)" line is made from (e.g. *Chips - 250gms (SR)* →
+  *Chips Accompaniment*), or leaves it open when nothing fits. High and medium answers are filled in and marked "AI match" on the
+  review page; low ones are only shown as a suggestion. The conversion is worked out from the units (30 ml → 0.03 Liter).
+  Check every highlighted line before saving.
 * **Read with AI.** Typed or scanned PDFs. Claude reads each recipe: name, type, category, portions or batch yield, price, and every
   ingredient with its quantity and unit as written, (PA) marks and any loss stated on the card. Pages are read a few at a time
   (`STOCK_RECIPE_PAGES`), so the host's request time limit is never reached. A recipe that runs over two pages is joined back up.
 * **Read the PDF's text (no AI).** Typed PDFs with simple layouts only. Check everything.
+* **Known layouts are read exactly, without AI**, whichever option is chosen: the MC **"Recipes Detailed"** report (bar recipes;
+  quantities are worked back from COS ÷ AVE because the report rounds them to 2 decimals) and the kitchen **menu-costing workbook**
+  printed to PDF (INGREDIENTS / UNIT / QUANTITY / UNIT COST / TOTAL COST, PORTION, YIELD, suggested prices, size tables).
+
+**A whole unit from its two PDFs: `tools/build_rch_masters.py`.** RCH (Roast by Carnivore) was set up from *RCH Cocktail
+Recipes.pdf* and *Roast Food Menu Costing September 2026.pdf*:
+
+    python tools/build_rch_masters.py --cocktails "RCH Cocktail Recipes.pdf" --food "Roast_Food_Menu_Costing_September_2026.pdf" --setup-unit
+
+It writes `masters_RCH.xlsx` into the data folder (STOCK\_DATA\_DIR) and, with `--setup-unit`, creates the unit RCH with the outlets
+*Bar* and *Kitchen*. What it does:
+* Cocktail ingredients with exactly the same MC name as an article in the shared list keep that MC number (44 did). Every other
+  ingredient becomes a new article with a **provisional number 99000xxxx** (Note: PROVISIONAL). Open the article on
+  *Items & recipes → Articles* and use **Change MC number**: the recipes, POS map, count-sheet names and counts already stored
+  for the unit move to the real number.
+* Food ingredients become counted kitchen articles, grouped KITCHEN – MEAT & POULTRY, FRUIT & VEGETABLES, DRY STORE, DAIRY & EGGS,
+  BAKERY, FISH & SEAFOOD and KITCHEN PREPARED (PA / SR), and are added to the count sheet. Spelling variants on the sheets are joined
+  (Onion Red / Onions Red, Chicken Breast (SR) / (PA)…). The costing sheets give the quantity taken from the store, so **no extra
+  loss** is added.
+* Batches sold by weight (BBQ wings 8.1 kg, beef ribs 31.683 kg, pork ribs 18.14 kg, platter meats) are PAs, and each size on the
+  menu (4 pcs 320 g, Beef Ribs 300 gms, Mbuzi Platter 500 gms…) takes its weight from the batch. Platters add the chips, kachumbari
+  and sauces per platter (twice on the 1 kg platter), as the sheet costs them.
+* The menu names of the summary page (Tamutura, Plain Chips, Stir Fry noodles Beef…) are POS aliases of their recipes.
+* Selling prices are the sheet's suggested prices incl. taxes. Replace them with the POS prices.
+* It checks every recipe against the PDFs: the quantities priced at each card's own prices must give the card's cost (128 of 128
+  agree). Running it again (`--force`) keeps the numbers already given, and backs up the old file.
+
+**Valuing kitchen variances.** Ingredients that are never sold on their own have no selling price. The Unit summary and Variance by shift
+value them at their **Unit Cost**. *Day variance* shows every kitchen variance by default, because 0.15 kg of fillet is money even
+though it is less than one "bottle equivalent".
 
 Every ingredient is then matched to an MC article by name. On the review page you correct the matches (doubtful ones are
 highlighted), tick the recipes to keep and press **Save**. Nothing is written before that. Every save is backed up and recorded in the audit log.

@@ -5,7 +5,7 @@ import datetime as dt, io, json
 import pandas as pd
 from flask import render_template, request, redirect, url_for, send_file, abort
 from klg_daily import shifts as sh_mod, unit, engine
-from .core import store, selection, masters, login_required, need, cached, ok, err, warn, current_user, is_admin
+from .core import store, selection, masters, login_required, need, cached, ok, err, warn, current_user, is_admin, can, sees_all_outlets
 
 TABS = [("rota", "Rota"), ("allocate", "Allocate shifts"), ("staff", "Staff"), ("setup", "Departments & shift times"),
         ("log", "Change log"), ("variance", "Variance by shift")]
@@ -17,8 +17,8 @@ def _week(d):
 
 
 def _visible_bars(sel):
-    """Admins see every outlet of the unit; controllers and viewers only the outlets assigned to them."""
-    return None if is_admin() else sel["bars"].bar_key.tolist()
+    """Head office and roles with 'all outlets' see every outlet of the unit; others only the outlets assigned to them."""
+    return None if sees_all_outlets() else sel["bars"].bar_key.tolist()
 
 
 def _dates(f):
@@ -59,11 +59,11 @@ def register(app):
         r = sel["rcode"]
         sh.ensure_defaults(r, me["username"])
         tab = request.values.get("tab", "rota")
-        admin = is_admin()
+        admin = can("shifts")
         if tab in ADMIN_TABS and not admin:
             tab = "rota"
         if request.method == "POST":
-            need("admin")
+            need("shifts")
             try:
                 msg = _post(request.form, s, r, me["username"])
                 if msg:
@@ -203,7 +203,7 @@ def register(app):
         staff = sh.staff(sel["rcode"], active_only=True)
         outs = sh.outlets(sel["rcode"])
         return render_template("shift.html", page_title=f"Shift {shid}", x=x, name=sh.staff_name(x["staff_id"]), outlet=s.org.bar_name(x["bar_key"]),
-                               lg=lg, staff=staff, outs=outs, admin=is_admin(), hours=sh_mod.Shifts.worked_hours(x),
+                               lg=lg, staff=staff, outs=outs, admin=can("shifts"), hours=sh_mod.Shifts.worked_hours(x),
                                rep=sh.staff_name(sh.get(x["replaced_by_id"])["staff_id"]) if x.get("replaced_by_id") else "",
                                orig=sh.staff_name(sh.get(x["replaces_id"])["staff_id"]) if x.get("replaces_id") else "")
 

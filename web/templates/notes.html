@@ -13,7 +13,7 @@
 {{ tbl(nts, wide=['text'], filter=True) }}
 {% if can('note') and nts|length %}
 <details class="box"><summary>Edit or delete a note (the previous text is kept in the history)</summary>
-{% for r in nts.itertuples() %}{% if r.author==me.username or me.role=='admin' %}
+{% for r in nts.itertuples() %}{% if r.author==me.username or can('unit') %}
 <form method="post" class="row" style="margin:8px 0;align-items:flex-start">
   <input type="hidden" name="id" value="{{ r.id }}">
   <div style="width:150px"><b>#{{ r.id }}</b> {{ r.date }}<br><small>{{ r.article }} · {{ r.author }}</small></div>

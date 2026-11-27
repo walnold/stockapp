@@ -1,5 +1,5 @@
 """User accounts. Passwords are stored as salted PBKDF2-SHA256 hashes (never in plain text).
-Roles: admin (everything, incl. users), controller (upload, clear, notes), viewer (read only).
+Roles and what they may do: see roles.py (head-office and unit roles, editable on the Roles page).
 
 Each user has a first name, second name, payroll number and e-mail address. Users are only ever added by an admin
 (Users page) or on the server's terminal (manage.py user add) – there is no self sign-up.
@@ -7,7 +7,8 @@ Forgotten passwords: a single-use link is e-mailed to the user (password_tokens)
 token is stored, so the database alone cannot be used to reset a password."""
 import hashlib, hmac, os, re, secrets, string, datetime as dt
 
-ROLES = ("admin", "controller", "viewer")
+from .roles import BUILTIN_KEYS, default_perms
+ROLES = tuple(BUILTIN_KEYS)                 # the built-in roles; more can be added on the Roles page
 ITER = 200_000
 DETAILS = ("first_name", "second_name", "payroll_no", "email")
 
@@ -23,11 +24,9 @@ def _now(delta_minutes=0):
     return (dt.datetime.now() + dt.timedelta(minutes=delta_minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
 def can(role, action):
-    """action: view | upload | clear | note | admin"""
-    rules = {"admin": {"view", "upload", "clear", "note", "admin"},
-             "controller": {"view", "upload", "clear", "note"},
-             "viewer": {"view"}}
-    return action in rules.get(role, set())
+    """A built-in role's default permission (see roles.PERMS). The app checks the roles table instead (Roles.can),
+    which also knows custom roles and each unit's own settings. 'admin' = may manage users."""
+    return ("users" if action == "admin" else action) in default_perms(role)
 
 RESET_SCHEMA = """
 CREATE TABLE IF NOT EXISTS reset_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, requested TEXT, note TEXT,
@@ -90,8 +89,7 @@ class Users:
     def create(self, username, full_name, role, password, created_by, restaurant=None,
                first_name=None, second_name=None, payroll_no=None, email=None):
         """full_name is used for the first / second name when those are not given (older callers)."""
-        if role not in ROLES:
-            raise ValueError(f"role must be one of {ROLES}")
+        self._check_role(role)
         if len(password) < 8:
             raise ValueError("password must be at least 8 characters")
         username = (username or "").strip().lower()
@@ -214,9 +212,16 @@ class Users:
     def dismiss_request(self, rid, by):
         self.con.execute("UPDATE reset_requests SET status='dismissed', handled_by=?, handled=? WHERE id=?", (by, _now(), rid)); self.con.commit()
 
+    def _check_role(self, role):
+        try:
+            known = [k for (k,) in self.con.execute("SELECT role_key FROM roles")]
+        except Exception:
+            known = list(ROLES)
+        if role not in (known or ROLES):
+            raise ValueError(f"unknown role '{role}' – one of: {', '.join(known or ROLES)}")
+
     def set_role(self, username, role):
-        if role not in ROLES:
-            raise ValueError(role)
+        self._check_role(role)
         self.con.execute("UPDATE users SET role=? WHERE username=?", (role, username)); self.con.commit()
 
     def set_restaurant(self, username, restaurant):

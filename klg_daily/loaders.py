@@ -208,43 +208,175 @@ def read_mc(path, masters):
     return lines, unknown
 
 # ---------------------------------------------------------------- POS
+POS_META = {"business dates", "locations", "revenue centers", "revenue centres", "order types", "menu items", "day parts", "employees"}
+
+
+def pos_table(path):
+    """The sales table of a Symphony export (daily sales report, Menu Engineering, Sales Mix …), wherever it starts.
+
+    These reports put a title block (Business Dates, Locations, Revenue Centers, Menu Items …) and often a chart or a
+    summary block (the Star / Puzzle / Plow Horse / Dog quadrants, a Major Group list) above the real table, and notes
+    and chart labels below or beside it. The real data starts at the first row that has both a 'Name' and a
+    'Quantity Sold' heading; only the Name, Quantity Sold and Sales Net VAT columns of the rows under it are read.
+    Returns (rows, meta): rows = [dict(name, qty, amount, bold, size, row)], meta = {title: value} of the title block."""
+    ext = str(path).lower().rsplit(".", 1)[-1]
+    cells = []                                   # [(row number, [(value, bold, size) per column])]
+    if ext in ("xlsx", "xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True)
+        ws = wb.worksheets[0]
+        for row in ws.iter_rows():
+            cells.append((row[0].row, [(c.value, bool(c.font and c.font.b), (c.font.sz if c.font else None)) for c in row]))
+    else:
+        raw = pd.read_csv(path, header=None, dtype=object) if ext == "csv" else pd.read_excel(path, header=None)
+        for i, r in enumerate(raw.itertuples(index=False), 1):
+            cells.append((i, [(None if (isinstance(v, float) and pd.isna(v)) else v, False, None) for v in r]))
+    hdr = None
+    for i, (rn, row) in enumerate(cells):
+        heads = [norm(v) for v, _, _ in row]
+        if "name" in heads and "quantity sold" in heads:
+            hdr = i
+            break
+    if hdr is None:
+        raise ValueError("this is not a POS sales report: no row with the headings 'Name' and 'Quantity Sold' was found "
+                         "(export the Simphony daily sales / Menu Engineering / Sales Mix report to Excel).")
+    meta = {}
+    for rn, row in cells[:hdr]:
+        vals = [v for v, _, _ in row if v not in (None, "")]
+        if len(vals) >= 2 and norm(vals[0]) in POS_META:
+            meta[norm(vals[0])] = str(vals[1]).strip()
+    heads = [norm(v) for v, _, _ in cells[hdr][1]]
+    cn, cq = heads.index("name"), heads.index("quantity sold")
+    ca = next((heads.index(h) for h in ("sales net vat", "net sales", "sales total", "sales") if h in heads), None)
+    rows = []
+    for rn, row in cells[hdr + 1:]:
+        get = lambda j: row[j] if j is not None and j < len(row) else (None, False, None)
+        v, bold, size = get(cn)
+        nm = " ".join(str(v).split()) if v not in (None, "") else ""
+        if not nm:
+            continue
+        rows.append(dict(name=nm, qty=_num(get(cq)[0]), amount=_num(get(ca)[0]) if ca is not None else None, bold=bold, size=size, row=rn))
+    return rows, meta
+
+
+def _pos_dates(meta):
+    """'11/1/2026 - 11/25/2026' -> (date(2026,11,1), date(2026,11,25)), or (None, None)."""
+    s = meta.get("business dates", "")
+    d = re.findall(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    try:
+        ds = [dt.date(int(y), int(m), int(dd)) for m, dd, y in d]          # Simphony prints month/day/year
+    except ValueError:
+        return None, None
+    return (ds[0], ds[-1]) if ds else (None, None)
+
+
+def _block_end(rows, i):
+    """For a group row i with figures: the last row of its items – the first point where the rows under it add up to
+    it (quantity and amount) – or None."""
+    q, a = rows[i]["qty"], rows[i]["amount"]
+    if q is None:
+        return None
+    sq = sa = 0.0
+    for j in range(i + 1, len(rows)):
+        r = rows[j]
+        if r["qty"] is None:
+            return None
+        sq += r["qty"]; sa += r["amount"] or 0
+        if abs(sq - q) < 1e-6 and (a is None or abs(sa - a) <= max(0.05, abs(a or 0) * 1e-6)):
+            return j
+    return None
+
+
+def _roles(rows, majors, subs):
+    """Group / item role of each row of a report without bold print, from the report's order: a major group (by
+    name), then its family groups, each followed by its items until they add up to the family's total; then the next
+    family or major group. Items are taken by position, so an item named like a group ('Food' sold under Set Menus)
+    stays an item. Group rows without figures (older daily reports) are groups."""
+    n = len(rows)
+    roles = ["item"] * n
+    cur_major, expect, i = "", False, 0
+    while i < n:
+        r = rows[i]; k = norm(r["name"])
+        if k == "total":
+            roles[i] = "skip"; i += 1; continue
+        if r["qty"] is None:
+            roles[i] = "major" if k in majors and k != cur_major else "family"
+            if roles[i] == "major":
+                cur_major = k
+            expect = True; i += 1; continue
+        if k in majors and not (expect and k == cur_major):
+            roles[i] = "major"; cur_major = k; expect = True; i += 1; continue
+        if expect or k in subs:
+            j = _block_end(rows, i)
+            nxt_ok = j is not None and (j + 1 >= n or norm(rows[j + 1]["name"]) in majors | {"total"} or rows[j + 1]["qty"] is None
+                                         or _block_end(rows, j + 1) is not None)
+            if nxt_ok:
+                roles[i] = "family"
+                i = j + 1; expect = True
+                continue
+            if k in subs:                              # a known family whose items do not add up (discounts, hidden rows)
+                roles[i] = "family"; i += 1; expect = False
+                continue
+        expect = False
+        i += 1
+    return roles
+
+
 def read_pos(path, masters, kind="Standard"):
     """Symphony sales report (month to date). Returns item lines: item, line type (Customer/Staff/Cocktail), over, sub, qty, amount.
-    A bar reads the bar over-groups (Spirits, Beers …); a Kitchen outlet reads the food over-groups (POSConfig)."""
-    groups = masters.kitchen_over if kind == "Kitchen" else masters.bar_over
-    raw = pd.read_excel(path, header=None)
-    hdr = next(i for i in range(5) if "name" in [norm(v) for v in raw.iloc[i].tolist()])
-    cols = [norm(v) for v in raw.iloc[hdr].tolist()]
-    cn, cq = cols.index("name"), cols.index("quantity sold")
-    ca = cols.index("sales net vat") if "sales net vat" in cols else None
+    A bar reads the bar over-groups (Spirits, Beers …); a Kitchen outlet reads the food over-groups (POSConfig).
+
+    Group rows (major groups such as Food or Spirits, family groups such as Main Courses or Staff Meals) are told apart
+    from menu items by the report's bold print when the file has it (Menu Engineering, Sales Mix), otherwise by the
+    group names of POSConfig and of the report's 'Menu Items' line, or because their figures are the subtotal of the
+    rows under them. A family group with 'Staff' in its name (Staff Meals, Staff Juices …) is read as staff sales.
+    The report's details (dates, revenue centres) are in .attrs['meta'] and .attrs['food_lines'] counts food lines
+    that a bar does not read (they belong to the unit's kitchen)."""
+    kitchen = kind in ("Kitchen", "Event Kitchen")
+    groups = masters.kitchen_over if kitchen else masters.bar_over
+    rows, meta = pos_table(path)
+    majors = set(masters.all_over) | {norm(x) for x in meta.get("menu items", "").split(",") if x.strip()}
+    items_plain = [r for r in rows if r["qty"] is not None and not r["bold"]]
+    has_bold = any(r["bold"] for r in rows if r["qty"] is not None) and bool(items_plain)
+    roles = None if has_bold else _roles(rows, majors, set(masters.subs))
     cur_o = cur_s = ""
-    agg = {}
-    for r in raw.iloc[hdr + 1:].itertuples(index=False):
-        nm = " ".join(str(r[cn]).split()) if not pd.isna(r[cn]) else ""
-        k = norm(nm)
+    agg, other = {}, 0
+    for i, r in enumerate(rows):
+        nm = r["name"]; k = norm(nm)
         if not k or k == "total":
             continue
-        if k in masters.all_over:
-            if k == norm(cur_o) and cur_s == "":
-                cur_s = nm
-            else:
-                cur_o, cur_s = nm, ""
+        if roles is not None:
+            if roles[i] == "major":
+                cur_o, cur_s = nm, ""; continue
+            if roles[i] == "family":
+                cur_s = nm; continue
+        is_group = r["bold"] if has_bold else False
+        if is_group and k in majors and not (k == norm(cur_o) and cur_s == ""):
+            cur_o, cur_s = nm, ""                     # a major group (Food, Spirits …)
             continue
-        if k in masters.subs:
-            cur_s = nm
+        if is_group:
+            cur_s = nm                                # a family group (Main Courses, Staff Meals, Minerals under Minerals …)
             continue
-        if norm(cur_o) not in groups or _num(r[cq]) is None:
+        if r["qty"] is None:
             continue
-        if any(k.startswith(e) for e in masters.skip):
+        if norm(cur_o) not in groups:
+            if norm(cur_o) in masters.kitchen_over and not kitchen:
+                other += 1
+            continue
+        if any(k.startswith(e) for e in masters.skip) or re.search(r"\bit test\b", k):
             continue
         item = clean_pos_name(nm)
-        typ = masters.subs.get(norm(cur_s), "Customer")
+        typ = masters.subs.get(norm(cur_s)) or ("Staff" if "staff" in norm(cur_s) else "Customer")
         key = (item, typ, cur_o, cur_s)
         a = agg.setdefault(key, [0.0, 0.0])
-        a[0] += _num(r[cq]) or 0
-        a[1] += (_num(r[ca]) or 0) if ca is not None else 0
-    return pd.DataFrame([(i, t, o, s, q, amt) for (i, t, o, s), (q, amt) in agg.items()],
-                        columns=["item", "line_type", "over", "sub", "qty", "amount"])
+        a[0] += r["qty"] or 0
+        a[1] += r["amount"] or 0
+    out = pd.DataFrame([(i, t, o, s, q, amt) for (i, t, o, s), (q, amt) in agg.items()],
+                       columns=["item", "line_type", "over", "sub", "qty", "amount"])
+    out.attrs["meta"] = meta
+    out.attrs["dates"] = _pos_dates(meta)
+    out.attrs["food_lines"] = other
+    return out
 
 def usage_detail(lines, masters):
     """POS item lines -> one row per POS item and MC article it uses: item, line_type, code (rolled), source

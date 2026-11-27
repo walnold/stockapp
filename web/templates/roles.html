@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block content %}
+<h1>Roles</h1>
+<p class="muted">A role says what a user may do (the ticks) and where: <b>head office (TCS)</b> roles see every unit and every outlet;
+  <b>unit</b> roles belong to one unit and see either every outlet of it or only the outlets assigned to the user (Users page).
+  Every change is recorded in the audit log.</p>
+
+<div class="twrap"><table class="data">
+  <thead><tr><th>Permission</th><th class="wide">What it allows</th></tr></thead>
+  <tbody>{% for k, d in perms %}<tr><td><code>{{ k }}</code></td><td class="wide">{{ d }}</td></tr>{% endfor %}</tbody>
+</table></div>
+
+{% macro boxes(have, scope, limit=None) %}{% for k, d in perms %}{% set off = (k in ho_only and scope != 'head_office') or (limit is not none and k not in limit and k not in have) %}
+  <label class="inline" title="{{ d }}" style="margin-right:6px{% if off %};opacity:.45{% endif %}"><input type="checkbox" name="perm" value="{{ k }}" {% if k in have %}checked{% endif %} {% if off or k == 'view' %}{% if k == 'view' %}checked onclick="return false"{% else %}disabled{% endif %}{% endif %}> {{ k }}</label>
+{% endfor %}{% endmacro %}
+
+{% if main %}
+<h2>Roles and their permissions (default for every unit)</h2>
+{% for grp, title in [('head_office', 'Head office (TCS) – oversees all units'), ('unit', 'Unit staff')] %}
+<h3>{{ title }}</h3>
+{% for r in rows if r.scope == grp %}
+<form method="post" class="card form" style="margin-bottom:8px"><input type="hidden" name="action" value="save"><input type="hidden" name="role" value="{{ r.key }}">
+  <div class="row" style="align-items:flex-end">
+    <label style="flex:1">Name <input name="label" value="{{ r.label }}" required></label>
+    <span class="muted">key <code>{{ r.key }}</code> · {{ r.users }} user(s){% if r.builtin %} · built in{% endif %}</span>
+    {% if r.scope == 'unit' %}<label class="inline"><input type="checkbox" name="all_outlets" value="1" {% if r.all_outlets %}checked{% endif %}> sees every outlet of the unit</label>
+    {% else %}<input type="hidden" name="all_outlets" value="1"><span class="pill ok">every unit</span>{% endif %}
+  </div>
+  <div style="margin:6px 0">{% if r.key == 'admin' %}<span class="muted">The system administrator always has every permission.</span>{% else %}{{ boxes(r.perms, r.scope) }}{% endif %}</div>
+  <label>Description <input name="description" value="{{ r.description }}"></label>
+  <p class="row"><button class="primary">Save</button>
+    {% if not r.builtin %}<button name="action" value="delete" {% if r.users %}disabled title="give its users another role first"{% endif %} onclick="return confirm('Delete the role {{ r.label }}?')">Delete role</button>{% endif %}</p>
+</form>
+{% endfor %}{% endfor %}
+
+<form method="post" class="card form" style="margin:14px 0"><input type="hidden" name="action" value="add">
+  <h3>Add a role</h3>
+  <div class="grid g3">
+    <label>Name <input name="label" required placeholder="e.g. Kitchen supervisor, TCS auditor"></label>
+    <label>Belongs to <select name="scope">{% for k, d in scopes.items() %}<option value="{{ k }}" {% if k=='unit' %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></label>
+    <label class="inline" style="align-self:end"><input type="checkbox" name="all_outlets" value="1"> sees every outlet of the unit (unit roles)</label>
+  </div>
+  <div style="margin:6px 0">{{ boxes(['view'], 'head_office') }}</div>
+  <label>Description <input name="description"></label>
+  <button class="primary">Add role</button>
+</form>
+{% endif %}
+
+<h2>What unit roles may do in {% if unit %}{{ unit }}{% else %}one unit{% endif %}</h2>
+<p class="muted">A unit can give its unit roles more or fewer permissions than the default, e.g. bar attendants who upload their own counts.
+  {% if not main %}You can only give permissions your own role has.{% endif %} Head-office roles are the same in every unit.</p>
+{% if main %}<form method="get" class="row"><label>Unit <select name="unit" onchange="this.form.submit()"><option value="">– choose –</option>{% for u in units.itertuples() %}<option value="{{ u.code }}" {% if u.code==unit %}selected{% endif %}>{{ u.name }} ({{ u.code }})</option>{% endfor %}</select></label></form>{% endif %}
+{% if unit %}
+{% for r in rows if r.scope == 'unit' %}
+<form method="post" class="card" style="margin-bottom:6px"><input type="hidden" name="role" value="{{ r.key }}"><input type="hidden" name="unit" value="{{ unit }}">
+  <div class="row"><b style="min-width:150px">{{ r.label }}</b>
+    {% if r.own %}<span class="pill wait">set for {{ unit }}</span>{% else %}<span class="pill">default</span>{% endif %}
+    <span class="muted">{{ 'every outlet' if r.all_outlets else 'assigned outlets' }}</span></div>
+  <div style="margin:6px 0">{{ boxes(r.unit_perms, 'unit', None if main else mine) }}</div>
+  <p class="row"><button name="action" value="unit_save">Save for {{ unit }}</button>{% if r.own %}<button name="action" value="unit_reset">Back to the default</button>{% endif %}</p>
+</form>
+{% endfor %}
+{% endif %}
+{% endblock %}

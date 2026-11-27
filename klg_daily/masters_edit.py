@@ -112,6 +112,43 @@ def upsert_article(path, rec):
     return "updated" if hit else "added"
 
 
+PROVISIONAL_FROM = 990000001          # numbers given to articles before their MC number is known (tools/build_rch_masters.py)
+
+
+def renumber_article(path, old, new):
+    """Gives an article its (real) MC number: ArticleMaster, Recipes, POSMap, CountNames and Report As all move from
+    `old` to `new`; a 'PROVISIONAL number' note is cleared. Refused when `new` is already an article.
+    Returns {sheet: lines changed}."""
+    old, new = int(_num(old) or 0), int(_num(new) or 0)
+    if not old or not new or old == new:
+        raise ValueError("give the article's current and new MC numbers")
+    if not 1000 <= new < 10 ** 10:
+        raise ValueError(f"{new} is not an MC article number")
+    backup(path)
+    wb = _open(path)
+    ws = wb["ArticleMaster"]; h = _headers(ws)
+    rows = _rows(ws, h)
+    if any(_same_code(d.get("MC Article No"), new) for _, d in rows):
+        raise ValueError(f"{new} is already an article in {os.path.basename(path)} – use 'Report as' to join two articles")
+    if not any(_same_code(d.get("MC Article No"), old) for _, d in rows):
+        raise ValueError(f"article {old} is not in {os.path.basename(path)}")
+    done = {}
+    for sheet, cols in (("ArticleMaster", ("MC Article No", "Report As")), ("Recipes", ("MC Article No",)),
+                        ("POSMap", ("MC Article No",)), ("CountNames", ("MC Article No",))):
+        if sheet not in wb.sheetnames:
+            continue
+        ws = wb[sheet]; h = _headers(ws); n = 0
+        for r, d in _rows(ws, h):
+            for c in cols:
+                if c in h and _same_code(d.get(c), old):
+                    ws.cell(r, h[c], new); n += 1
+                    if sheet == "ArticleMaster" and c == "MC Article No" and "Note" in h and "PROVISIONAL" in str(d.get("Note") or ""):
+                        ws.cell(r, h["Note"], None)
+        done[sheet] = n
+    _save(wb, path)
+    return done
+
+
 # ------------------------------------------------------------------ POS map
 def upsert_posmap(path, pos_name, code, qty, sources=("Customer", "Staff"), note=""):
     """Maps a POS item to an MC article for each source (Customer / Staff). Returns the number of lines added/updated."""

@@ -1,3 +1,84 @@
+UPDATE 27 Nov 2026 (h) - Food recipes tab next to Cocktail recipes
+  - Items & recipes: "Recipes & menu" is split into two tabs - Food recipes (dishes, processed articles / sub-recipes) and
+    Cocktail recipes. Each lists only its own recipes, starts new items of its own type, and an item opened in the other tab
+    moves to its own. Old links to tab=recipes still show all recipes.
+  Files: webiews_items.py; templates items.html, recipe_import.html; README.md
+
+UPDATE 27 Nov 2026 (g) - outside catering always has its own kitchen
+  - Default split, nothing to set: the outside-catering revenue centre is supplied by the unit's Event Kitchen, every other
+    revenue centre by the main Kitchen (revenue centres set by hand on Units & outlets still win).
+  - Upload: the main kitchen's report including outside catering is warned (also when the unit has no Event Kitchen yet).
+  - Adding an outside-catering outlet in a unit with a kitchen adds "<name> Kitchen" (Event Kitchen); Units & outlets has an
+    "Add its kitchen" button for outside catering without one.
+  - RCH: "Outside Catering Kitchen" (Event Kitchen) added. RCH - Kitchen now loads the Simphony food report of
+    Hub Restaurant, Bolt, Glovo and Staff; Outside Catering Kitchen loads the RCH - Outside Catering report.
+  Files: klg_daily\org.py, cli.py; web\views_admin.py, views_upload.py; templates bars.html, upload.html; README.md
+
+UPDATE 26 Nov 2026 (f) - outside catering with its own kitchen
+  - New outlet type "Event Kitchen": an outside-catering kitchen with its own food stock - reads the Food groups of the POS
+    report and takes dishes out of stock through the recipes (like a Kitchen); no opening stock carried into the month and
+    idle days are "no event" (like outside catering). Its staff are in the Kitchen department.
+  - Units & outlets: the POS revenue centres each kitchen supplies. POS uploads at a kitchen are checked against them
+    (another kitchen's revenue centre included = counted twice; one missing = food not taken from stock); a bar's food
+    lines are pointed to the kitchen of their revenue centre.
+  Files: klg_daily\org.py, engine.py, explain.py, notes.py, loaders.py, shifts.py, cli.py; web\views_admin.py,
+         views_upload.py, views_items.py, views_reports.py; templates bars.html, upload.html, checks.html, summary.html; README.md
+  Database: new column bars.revenue_centres (created at the first start).
+
+UPDATE 26 Nov 2026 (e) - Simphony Menu Engineering / Sales Mix reports; one kitchen for the whole unit; POS names linked with AI
+  - POS upload reads the Simphony daily sales, Menu Engineering and Sales Mix exports (.xlsx, .xls, .csv): the table is found
+    wherever it starts (the row with 'Name' and 'Quantity Sold' - row 302 in the RCH export, under the title and the Star /
+    Puzzle / Plow Horse / Dog block); group rows are told from items by bold print, or by the report's subtotals and POSConfig.
+    POS numbers in brackets are dropped, 'Staff ...' families are staff sales, 'IT Test' lines are left out.
+  - The report's Business Dates are checked against the trading day and the month-to-date / day choice.
+  - The kitchen reads the Food groups of the report of all revenue centres (all food comes out of one kitchen); a bar's
+    upload says how many food lines it leaves to the kitchen.
+  - Items & recipes -> Not set up: "Suggest links with AI" links POS items to recipes or articles (tick and save).
+  - RCH: 34 POS names of the November report linked to their recipes (e.g. 600g Pork Ribs -> Pork Ribs 600gms).
+  Files: klg_daily\loaders.py, cli.py, pos_link.py (new); web\views_items.py, templates items.html, upload.html;
+         tools\build_rch_masters.py; README.md
+  Install: unzip over the app folder (no new packages), restart.
+
+UPDATE 26 Nov 2026 (d) - roles and access per unit, unit profile and logo, AI recipe import from PDF or Excel
+  - Roles: head-office (TCS) roles see every unit - System administrator, TCS board member, TCS cost controller; unit roles
+    belong to one unit - Unit admin, Unit manager, Cost control, Stock controller, Bar attendant, Viewer. New page "Roles":
+    add roles, choose what each may do (view, note, upload, clear, masters, shifts, audit, users, unit, roles, units) and
+    whether it sees every outlet of the unit or only assigned ones; per unit, set what the unit roles may do there.
+    Nobody can give a role or permission they do not hold. Every change in the audit log.
+  - Existing users keep their access: admin of a restaurant -> Unit admin; admin without one -> System administrator.
+  - Unit profile page: details (registered name, address, phone, e-mail, manager, KRA PIN, hours, description) and logo,
+    shown at the top of the unit's pages. "Restaurants & bars" is now "Units & outlets".
+  - Import recipes: PDF, Excel (.xlsx, .xls) or CSV. Known layouts are read exactly; anything else by AI (pages / sheets).
+    New option "Link the ingredients with AI": ingredients without an exact match are linked by the AI to the unit's MC
+    articles or sub-recipes, marked for checking on the review page. Importing and editing recipes now needs the
+    "masters" permission.
+  Database: new tables roles, unit_role_perms; new columns in restaurants (profile, logo) - created at the first start.
+  Files: klg_daily\roles.py (new), auth.py, org.py, store.py, cli.py, recipe_pdf.py; manage.py; web\core.py, __init__.py,
+         views_admin.py, views_items.py, views_reports.py, views_shifts.py; templates roles.html, unit_profile.html (new),
+         users.html, bars.html, base.html, items.html, recipe_progress.html, checks.html, summary.html, notes.html,
+         password.html; static app.js, app.css; README.md, .env.example
+  Install: unzip over the app folder (no new packages; Pillow is already installed), restart the app.
+
+UPDATE 26 Nov 2026 (c) - RCH (Roast by Carnivore): food and cocktail recipes from the PDFs
+  - New unit RCH with outlets Bar and Kitchen, and its own master data masters_RCH.xlsx, built from
+    "RCH Cocktail Recipes.pdf" (57 cocktails) and "Roast Food Menu Costing September 2026.pdf" (63 dishes, 8 batches)
+    by tools/build_rch_masters.py. Every dish or cocktail sold on POS takes its ingredients out of the outlet's stock
+    through its recipe; the daily count is checked against what should be left.
+  - The PDF import reads these two layouts exactly, without AI: MC "Recipes Detailed" (quantities worked back from
+    COS / AVE, because the report rounds them) and the kitchen menu-costing workbook.
+  - Recipes: "(SR)" standard-recipe lines (Chips, Ugali, Rice, Creamed Spinach...) use that dish's recipe, by the
+    portion or by weight.
+  - Articles not yet in the MC list have provisional numbers 99000xxxx. Items & recipes -> Articles -> "Change MC number"
+    moves an article to its real number in the articles, recipes, POS map, count names and stored counts.
+  - Kitchen variances: ingredients with no selling price are valued at their Unit Cost (Unit summary, Variance by
+    shift); Day variance shows every kitchen variance by default; explanations say "Recipe quantity" and never "Keg not
+    read" for a kitchen.
+  Files: klg_daily\recipe_pdf.py, recipes.py, masters_edit.py, unit.py, explain.py; web\views_items.py, views_reports.py;
+         web\templates\items.html, dayvar.html; tools\build_rch_masters.py (new); README.md
+  Install: unzip over the app folder (no new packages), then on the server, once:
+    python tools/build_rch_masters.py --cocktails "RCH Cocktail Recipes.pdf" --food "Roast_Food_Menu_Costing_September_2026.pdf" --setup-unit
+  (or copy masters_RCH.xlsx into the data folder and add unit RCH with outlets Bar and Kitchen under Restaurants & bars).
+
 UPDATE 26 Nov 2026 (b) – shift management
   - New "Shifts" page: departments (Bar, Kitchen …) per unit, staff list, weekly rota, allocation by the unit's admin
     (one day or a range, several people at once, overlapping shifts refused, shifts past midnight stay on their

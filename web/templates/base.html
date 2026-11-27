@@ -10,8 +10,9 @@
 <body>
 {% if me %}
 <aside class="side">
+  {% if unit_logo_url %}<a href="{{ url_for('profile_unit') }}" class="unitlogo"><img src="{{ unit_logo_url }}" alt="{{ sel.rname }}"></a>{% endif %}
   <div class="brand">Bar stock control</div>
-  <div class="who">{{ me.full_name or me.username }} · {{ 'main admin' if (me.role=='admin' and not me.restaurant) else me.role }}{% if me.restaurant %}, {{ me.restaurant }}{% endif %}</div>
+  <div class="who">{{ me.full_name or me.username }} · {{ me.role_label }}{% if me.restaurant %}, {{ me.restaurant }}{% endif %}</div>
   {% if sel %}
   <form class="pick" method="post" action="{{ url_for('select') }}">
     <input type="hidden" name="next" value="{{ here }}">

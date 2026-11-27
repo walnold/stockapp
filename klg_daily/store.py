@@ -45,11 +45,13 @@ class Store:
         if first:
             self.con.executescript(SCHEMA)
         self.users = Users(self.con, migrate=first)
+        from .roles import Roles
+        self.roles = Roles(self.con, migrate=first)
         self.user = "system"            # set to the logged-in user by the app / command line
         if first:
             self.con.add_column("uploads", "username TEXT")
             self.con.add_column("notes", "edited TEXT")
-        self.org = Org(self.con, migrate=first)
+        self.org = Org(self.con, migrate=first, roles=self.roles)
         from .shifts import Shifts
         self.shifts = Shifts(self.con, self.org, migrate=first)
         if first:

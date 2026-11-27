@@ -8,7 +8,6 @@ from markupsafe import Markup
 from klg_daily.cli import DATA, REPORTS, masters_for, masters_path
 from klg_daily.settings import WORK, background_threads
 from klg_daily.store import Store
-from klg_daily.auth import can
 from klg_daily import db
 
 DB = db.default_url()                 # DATABASE_URL (MariaDB / MySQL), or the SQLite file data/stock.db
@@ -48,13 +47,16 @@ def current_user():
             g.me = dict(username=r["username"], full_name=r["full_name"] or "", role=r["role"], restaurant=r["restaurant"] or "",
                         must_change=bool(r["must_change"]), first_name=r["first_name"] or "", second_name=r["second_name"] or "",
                         payroll_no=r["payroll_no"] or "", email=r["email"] or "")
+            ri = s.roles.info(g.me)          # what the role may do (in the user's unit), head office or unit, all outlets
+            g.me.update(role_label=ri["label"], perms=set(ri["perms"]), head_office=ri["head_office"], all_outlets=ri["all_outlets"])
             s.user = g.me["username"]; s.restaurant = g.me["restaurant"]
         else:
             session.pop("user", None)
     return g.me
 
 
-NO_BAR_OK = {"forced_password", "logout", "my_password", "users", "bars", "audit", "select", "users_action", "bars_action"}
+NO_BAR_OK = {"forced_password", "logout", "my_password", "users", "bars", "audit", "select", "users_action", "bars_action", "roles",
+             "profile_unit", "logo_unit"}
 
 
 def here():
@@ -85,21 +87,34 @@ def login_required(fn):
     return wrap
 
 
-def need(action):
-    """Permission check inside a view: view | upload | clear | note | admin."""
+def can(action):
+    """Does the logged-in user's role allow `action` (roles.PERMS: view, note, upload, clear, masters, shifts, audit,
+    users, unit, roles, units)? 'admin' (older code) = users."""
     me = current_user()
-    if not me or not can(me["role"], action):
+    return bool(me) and ("users" if action == "admin" else action) in me.get("perms", set())
+
+
+def need(action):
+    """Permission check inside a view: 403 when the role does not allow it."""
+    if not can(action):
         abort(403)
 
 
 def is_admin():
-    me = current_user()
-    return bool(me and me["role"] == "admin")
+    """Older code: may manage users."""
+    return can("users")
 
 
 def is_main_admin():
+    """Head office (TCS): sees and manages every unit."""
     me = current_user()
-    return bool(me and store().org.is_main_admin(me))
+    return bool(me and me.get("head_office"))
+
+
+def sees_all_outlets():
+    """Head office, or a unit role with 'all outlets'."""
+    me = current_user()
+    return bool(me and (me.get("head_office") or me.get("all_outlets")))
 
 
 # ------------------------------------------------------------------ restaurant / bar / day selection

@@ -1,0 +1,44 @@
+{% extends "base.html" %}{% block content %}
+<div class="row" style="align-items:center;gap:16px">
+  {% if p.logo %}<img src="{{ url_for('logo_unit', code=p.code, v=p.profile_changed or '') }}" alt="{{ p.name }} logo" style="max-height:80px;max-width:220px">{% endif %}
+  <div><h1 style="margin:0">{{ p.name }} <span class="muted">({{ p.code }})</span></h1>
+    <div class="muted">{{ p.legal_name or '' }}{% if p.town %} · {{ p.town }}{% endif %}{% if not p.active %} · <b>closed</b>{% endif %}</div></div>
+</div>
+{% if units is not none %}<form method="get" class="row" style="margin-top:8px"><label>Unit <select name="code" onchange="this.form.submit()">{% for u in units.itertuples() %}<option value="{{ u.code }}" {% if u.code==p.code %}selected{% endif %}>{{ u.name }} ({{ u.code }})</option>{% endfor %}</select></label></form>{% endif %}
+
+<div class="grid g2" style="margin-top:12px">
+<div class="card">
+  <h3>Details</h3>
+  {% if editable %}
+  <form method="post" class="form"><input type="hidden" name="action" value="details"><input type="hidden" name="code" value="{{ p.code }}">
+    <div class="grid g2">
+    {% for c, label in fields if c != 'description' %}<label>{{ label }} <input name="{{ c }}" value="{{ p[c] or '' }}" {% if c=='name' %}required{% endif %} {% if c=='email' %}type="email"{% endif %}></label>{% endfor %}
+    </div>
+    <label>About the unit <textarea name="description" rows="3">{{ p.description or '' }}</textarea></label>
+    <button class="primary">Save details</button>
+  </form>
+  {% else %}
+  <table class="data">{% for c, label in fields %}<tr><th>{{ label }}</th><td class="wide">{{ p[c] or '' }}</td></tr>{% endfor %}</table>
+  {% endif %}
+  {% if p.profile_changed %}<p class="muted" style="font-size:12px">Last changed {{ p.profile_changed }} by {{ p.profile_changed_by }}</p>{% endif %}
+</div>
+<div>
+  <div class="card">
+    <h3>Logo</h3>
+    {% if p.logo %}<p><img src="{{ url_for('logo_unit', code=p.code, v=p.profile_changed or '') }}" alt="logo" style="max-height:140px;max-width:100%;background:#fff;padding:6px;border:1px solid var(--line)"></p>{% else %}<p class="muted">No logo yet.</p>{% endif %}
+    {% if editable %}
+    <form method="post" enctype="multipart/form-data" class="row"><input type="hidden" name="action" value="logo"><input type="hidden" name="code" value="{{ p.code }}">
+      <input type="file" name="logo" accept="image/png,image/jpeg,image/webp,image/gif" required><button class="primary">Upload logo</button></form>
+    <p class="muted" style="font-size:12px">PNG, JPG, WEBP or GIF, up to 2 MB. It is shown at the top of every page for this unit.</p>
+    {% if p.logo %}<form method="post"><input type="hidden" name="action" value="logo_remove"><input type="hidden" name="code" value="{{ p.code }}"><button onclick="return confirm('Remove the logo?')">Remove logo</button></form>{% endif %}
+    {% endif %}
+  </div>
+  <div class="card" style="margin-top:12px">
+    <h3>Outlets</h3>
+    {{ tbl(outs[['name', 'kind', 'active']].rename(columns={'name': 'outlet', 'kind': 'type'})) }}
+    <p class="muted" style="font-size:12px">Master data (menu, recipes, articles): <code>{{ masters_file }}</code>{% if can('unit') or can('units') %} · <a href="{{ url_for('bars') }}">Units & outlets</a>{% endif %}</p>
+  </div>
+  {% if team is not none %}<div class="card" style="margin-top:12px"><h3>Team</h3>{{ tbl(team) }}{% if can('users') %}<p><a href="{{ url_for('users') }}">Users</a>{% if can('roles') %} · <a href="{{ url_for('roles', unit=p.code) }}">what each role may do here</a>{% endif %}</p>{% endif %}</div>{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -51,9 +51,15 @@
     var bar=job.querySelector('.progress>div'), txt=job.querySelector('.ptext'), retry=job.querySelector('.retry');
     function show(j){
       if(!j.total) return;
+      if(j.phase==='link' && j.link_total){
+        bar.style.width=(100*(j.link_done||0)/j.link_total)+'%';
+        txt.textContent='Linking the ingredients to the articles with AI – batch '+Math.min((j.link_done||0)+1, j.link_total)+' of '+j.link_total+'…'+
+          (j.attempts? ' (trying again: '+(j.last_error||'no answer')+')' : '');
+        return;
+      }
       bar.style.width=(100*(j.done||0)/j.total)+'%';
-      var n=Math.min(j.next||1, j.total);
-      txt.textContent=(j.phase==='read'?'Reading page '+n+' of '+j.total+' with AI…':'Preparing page '+n+' of '+j.total+'…')+
+      var n=Math.min(j.next||1, j.total), w=j.unit_word||'page';
+      txt.textContent=(j.phase==='read'?'Reading '+w+' '+n+' of '+j.total+' with AI…':'Preparing page '+n+' of '+j.total+'…')+
         (j.attempts? ' (trying again: '+(j.last_error||'no answer')+')' : '');
     }
     function step(){

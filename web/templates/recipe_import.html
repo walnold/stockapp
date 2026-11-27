@@ -7,7 +7,7 @@
   A processed article "(PA)" without an MC article uses its own recipe (import it too, with what one batch makes). Untick a recipe to leave it out.
   Nothing is saved until you press <b>Save</b>; every change is backed up first and recorded in the audit log.</p>
 {% for e in j.errors or [] %}<div class="note warn">{{ e }}</div>{% endfor %}
-{% if not drafts %}<div class="note">No recipes were found. <a href="{{ url_for('items', tab='import') }}">Try another reading</a> or type the recipes in under Recipes & menu.</div>{% else %}
+{% if not drafts %}<div class="note">No recipes were found. <a href="{{ url_for('items', tab='import') }}">Try another reading</a> or type the recipes in under Food recipes or Cocktail recipes.</div>{% else %}
 <datalist id="arts">{% for o in art_opts %}<option value="{{ o }}">{% endfor %}</datalist>
 <datalist id="pas">{% for n in pa_names %}<option value="{{ n }}">{% endfor %}</datalist>
 <form method="post">

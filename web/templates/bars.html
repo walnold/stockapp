@@ -1,10 +1,12 @@
 {% extends "base.html" %}{% block content %}
-<h1>Restaurants & bars</h1>
+<h1>Units & outlets</h1>
 {% if main %}
-<h2>Restaurants</h2>{{ tbl(rests) }}
-<form method="post" class="card form" style="margin-top:10px"><h3>Add a restaurant (with its bars)</h3><input type="hidden" name="action" value="addrest">
+<h2>Units</h2>{{ tbl(rests[['code', 'name', 'active', 'created', 'created_by']]) }}
+<p class="muted">Details and logo of each unit: {% for r in rests.itertuples() %}<a href="{{ url_for('profile_unit', code=r.code) }}">{{ r.code }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% if can_units %}<form method="post" class="card form" style="margin-top:10px"><h3>Add a unit (with its outlets)</h3><input type="hidden" name="action" value="addrest">
 <div class="grid g2"><label>Short code (e.g. CNV) <input name="code" required></label><label>Name (e.g. The Carnivore) <input name="name" required></label></div>
-<label>Bars, separated by commas (e.g. Main Bar, Pool Bar) <input name="bars"></label><button class="primary">Add restaurant</button></form>
+<label>Outlets, separated by commas (e.g. Main Bar, Pool Bar, Kitchen) <input name="bars"></label><button class="primary">Add unit</button></form>{% endif %}
+{% else %}<p class="muted"><a href="{{ url_for('profile_unit') }}">Unit profile and logo</a></p>
 {% endif %}
 <h2>Bars</h2>{{ tbl(allbars) }}
 <div class="grid g3" style="margin-top:12px">
@@ -20,5 +22,22 @@
   <label>Bar <select name="bar">{% for b in allbars.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }}) – now {{ b.kind }}</option>{% endfor %}</select></label>
   <label>Type <select name="kind">{% for k, d in kinds.items() %}<option value="{{ k }}">{{ k }} – {{ d }}</option>{% endfor %}</select></label><button>Apply type</button></form>
 </div>
+<h2>Kitchens and the revenue centres they supply</h2>
+<p class="muted">All food sold at a POS revenue centre comes out of one kitchen's stock. Outside catering always has its own kitchen – an outlet
+  of type <b>Event Kitchen</b> (no opening stock, works on event days) that supplies the outside-catering revenue centre; the main
+  <b>Kitchen</b> supplies every other revenue centre (restaurant, bars, Bolt, Glovo, staff). That split is used when nothing is set below;
+  set a kitchen's revenue centres only to change it – names as on the Simphony report (e.g. <i>RCH - Hub Restaurant, RCH - Bolt, RCH - Glovo,
+  RCH - Staff</i>). Each kitchen loads the food report of exactly its revenue centres; the upload warns when a report includes another kitchen's
+  revenue centre (its food would be counted twice) or leaves one out.</p>
+{% for r, n in no_kitchen %}
+<form method="post" class="row card" style="margin:6px 0;background:var(--warnbg);border-color:var(--warnline)"><input type="hidden" name="action" value="addkitchen"><input type="hidden" name="rest" value="{{ r }}"><input type="hidden" name="name" value="{{ n }}">
+  <span><b>{{ n }} ({{ r }})</b> is outside catering without its own kitchen.</span> <button>Add its kitchen ({{ n }} Kitchen)</button></form>
+{% endfor %}
+{% if kitchens %}{% for k in kitchens %}
+<form method="post" class="row card" style="margin:6px 0"><input type="hidden" name="action" value="rcs"><input type="hidden" name="bar" value="{{ k.key }}">
+  <b style="min-width:200px">{{ k.name }} ({{ k.rest }}) <span class="muted">– {{ k.kind }}</span></b>
+  <input name="rcs" value="{{ k.rcs }}" placeholder="{{ 'default: ' ~ k.default if k.default else 'revenue centres, separated by commas' }}" style="flex:1;min-width:320px">
+  <button>Save</button></form>
+{% endfor %}{% else %}<p class="muted">No kitchen outlets yet.</p>{% endif %}
 <p class="muted">Master data: a restaurant uses data/masters.xlsx unless a file data/masters_&lt;CODE&gt;.xlsx exists (its own articles, POS map and recipes).</p>
 {% endblock %}

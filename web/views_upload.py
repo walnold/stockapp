@@ -167,7 +167,7 @@ def register(app):
                 reread = pickle.load(fh)
             os.remove(rp)
         last = s.last_daily_count_before(sel["bar"], day.replace(day=1))
-        return render_template("upload.html", page_title="Upload", have=have, mc_issues=mc_issues, work=load_work(), kept=kept,
+        return render_template("upload.html", page_title="Upload", have=have, kitchen_rcs=s.org.revenue_centres(sel["bar"]), kitchen_default=s.org.default_supply(sel["bar"]), mc_issues=mc_issues, work=load_work(), kept=kept,
                                reread=reread, last_close=last, ms=day.replace(day=1), has_key=bool(os.environ.get("ANTHROPIC_API_KEY")))
 
     @app.route("/upload/files", methods=["POST"])

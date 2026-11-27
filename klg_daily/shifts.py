@@ -86,7 +86,7 @@ class Shifts:
         deps = {n: i for i, n in self.con.execute("SELECT id, name FROM departments WHERE restaurant=?", (restaurant,)).fetchall()}
         for key, kind, dep in self.con.execute("SELECT bar_key, kind, department_id FROM bars WHERE restaurant=?", (restaurant,)).fetchall():
             if not dep:
-                want = "Kitchen" if kind == "Kitchen" else "Bar"
+                want = "Kitchen" if kind in ("Kitchen", "Event Kitchen") else "Bar"
                 if want in deps:
                     self.con.execute("UPDATE bars SET department_id=? WHERE bar_key=?", (deps[want], key))
         if not self.con.execute("SELECT 1 FROM shift_types WHERE restaurant=?", (restaurant,)).fetchone():

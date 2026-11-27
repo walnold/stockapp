@@ -3,7 +3,9 @@
 Variances are valued at SELLING PRICE (as on the spot-check reports). The price of each article comes from
 masters.xlsx -> ArticleMaster -> "Selling Price" (per MC unit) if filled in; otherwise from what the article actually
 sold for on POS (customer sales, all bars of the restaurant, this month and the two before), grossed up from the POS
-net amount by TAX_FACTOR (VAT 16% + catering levy 2% = 1.18, so a Tusker at KES 338.98 net shows at KES 400)."""
+net amount by TAX_FACTOR (VAT 16% + catering levy 2% = 1.18, so a Tusker at KES 338.98 net shows at KES 400).
+Ingredients that are never sold on their own (kitchen stock, garnishes) have neither, and are valued at their
+"Unit Cost" (purchase cost per MC unit) instead."""
 import datetime as dt
 import pandas as pd
 from . import engine
@@ -41,6 +43,12 @@ def prices(store, masters, bars, day, lookback=3):
     if col:
         for c, v in pd.to_numeric(masters.am[col], errors="coerce").dropna().items():
             rows = [r for r in rows if r[0] != c] + [(int(c), float(v), "masters.xlsx")]
+    # ingredients that are never sold on their own (kitchen stock, cocktail garnishes): valued at their Unit Cost
+    if "Unit Cost" in masters.am.columns:
+        have = {r[0] for r in rows}
+        for c, v in pd.to_numeric(masters.am["Unit Cost"], errors="coerce").dropna().items():
+            if int(c) not in have and v > 0:
+                rows.append((int(c), float(v), "unit cost (not sold on its own)"))
     return pd.DataFrame(rows, columns=["code", "price", "price_source"]).drop_duplicates("code", keep="last").set_index("code")
 
 
@@ -103,6 +111,8 @@ def major_articles(articles, threshold=2000.0, top=25):
     if articles is None or articles.empty:
         return pd.DataFrame()
     a = articles[articles.price.notna()]
+    if a.empty:
+        return pd.DataFrame()
     piv = a.pivot_table(index=["code", "article", "overgroup", "unit"], columns="outlet", values="cum_kes", aggfunc="sum").fillna(0.0)
     outlets = list(piv.columns)
     piv["Unit total"] = piv[outlets].sum(axis=1)

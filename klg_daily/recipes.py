@@ -10,6 +10,10 @@ How one recipe line becomes stock used (in the article's MC unit):
 Losses: the recipe line's "Prep Loss %" / "Cooking Loss %" when filled in, otherwise the article's defaults on
 ArticleMaster (e.g. shrimp 60 % cleaning loss, beef on the bone 30 % deboning + 25 % cooking shrinkage).
 
+Standard recipes (SR): a line marked "(SR)" (or "(PA)") with no MC article may also use a dish sold on its own
+("Chips (SR)", "Rice (SR)"): by the portion (1 Portion of a recipe for 4 portions = 1/4 of it) or, when the recipe says
+what one batch makes, by weight / volume.
+
 Processed articles (PA): an ingredient written "Tomato Sauce (PA)" (or one whose name is a recipe of Type PA) is made
 in-house from other articles. When the line has no MC article of its own, the PA's own recipe is used: the quantity
 used is taken as a share of the PA's batch ("Makes" 2 kg -> 100 g is 1/20 of every ingredient of the batch). PAs can
@@ -64,7 +68,8 @@ def norm(s):
     return " ".join(s.split()).lower()
 
 
-_PA = re.compile(r"\(\s*p\.?\s*a\.?\s*\)", re.I)
+# "(PA)" processed article, "(SR)" standard recipe (a sub-recipe such as chips, ugali, a sauce): both are made in-house
+_PA = re.compile(r"\(\s*(?:p\.?\s*a|s\.?\s*r)\.?\s*\)|\s+-\s*sr\s*$", re.I)
 
 
 def is_pa_name(name):
@@ -130,10 +135,12 @@ class Book:
                 self.lines[k].append(r)
         for k, m in menu.items():                      # a menu item can exist before its recipe lines are typed in
             self.names.setdefault(k, m.get("name") or k)
-        self.pa_index = {}
+        self.pa_index, self.sub_index = {}, {}
         for k in self.names:
             if self.type(k) == "PA":
                 self.pa_index.setdefault(base_name(self.names[k]), k)
+            elif self.lines.get(k):
+                self.sub_index.setdefault(base_name(self.names[k]), k)
         self._memo = {}
 
     # -------------------------------------------------------------- item details
@@ -159,7 +166,11 @@ class Book:
         k = norm(ingredient)
         if k in self.lines and self.type(k) == "PA":
             return k
-        return self.pa_index.get(base_name(ingredient))
+        hit = self.pa_index.get(base_name(ingredient))
+        if hit is None and is_pa_name(ingredient):
+            # a line marked (PA) / (SR) may also use a dish that is sold on its own (chips, rice, ugali, creamed spinach)
+            hit = self.sub_index.get(base_name(ingredient))
+        return hit
 
     def _article(self, code):
         if code is None:
@@ -206,6 +217,10 @@ class Book:
             return [dict(base, article="", mc_unit="", status=f"not deducted – {self.names[pa]} uses itself")]
         info = self.info(pa)
         yq, yu = num(info.get("yield_qty")), str(info.get("yield_unit") or "").strip()
+        pp = num(info.get("portions"))
+        # used by the portion ("Chips 250 g (SR) – 1 Portion"): the sub-recipe's batch is its number of portions
+        if pp and pp > 0 and (not yq or yq <= 0 or (unit and unit_factor(unit, yu) is None and unit_factor(unit, "portion") is not None)):
+            yq, yu = pp, "portion"
         if not yq or yq <= 0:
             return [dict(base, article="", mc_unit="", status=f"not deducted – set what one batch of {self.names[pa]} makes (Makes / unit)")]
         if qty is None:

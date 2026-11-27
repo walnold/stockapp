@@ -1,4 +1,8 @@
 {% extends "base.html" %}{% block content %}
+{% macro role_select(selected) %}<select name="role" data-rolepick>
+  {% for grp, title in [('head_office', 'Head office (TCS) – every unit'), ('unit', 'Unit staff – one unit')] %}{% set rs = roles|selectattr('scope', 'equalto', grp)|list %}{% if rs %}
+  <optgroup label="{{ title }}">{% for r in rs %}<option value="{{ r.key }}" data-scope="{{ r.scope }}" data-all="{{ 1 if r.all_outlets else 0 }}" {% if r.key==selected %}selected{% endif %}>{{ r.label }}</option>{% endfor %}</optgroup>{% endif %}{% endfor %}
+</select>{% endmacro %}
 <h1>Users</h1>
 <h2>Password reset</h2>
 {% if not mail_ready %}<p class="muted">E-mail is not set up on the server (MAIL_SERVER in .env), so reset links cannot be e-mailed: users who forget their password appear below as requests, and you give them a temporary password.</p>{% endif %}
@@ -14,17 +18,18 @@
 {% if mail_ready %}<button name="action" value="email_link">E-mail a reset link</button>{% endif %}
 <button name="action" value="reset_any">Give temporary password</button></form>{% endif %}
 <h2>Users</h2>
-{{ tbl(vis.rename(columns={'first_name': 'first name', 'second_name': 'second name', 'payroll_no': 'payroll no', 'last_login': 'last login'}), filter=True) }}
+{{ tbl(vis.drop(columns=['role']).rename(columns={'role_name': 'role', 'restaurant': 'unit', 'bars': 'outlets', 'first_name': 'first name', 'second_name': 'second name', 'payroll_no': 'payroll no', 'last_login': 'last login'}), filter=True) }}
+<p class="muted">What each role may do: <a href="{{ url_for('roles') }}">Roles</a>.</p>
 <div class="grid g2" style="margin-top:14px">
 <form method="post" class="card form">
   <h3>Add a user</h3><input type="hidden" name="action" value="add">
   <label>User name (for logging in) <input name="u" required pattern="[a-z0-9][a-z0-9._\-]{1,63}" title="lower-case letters, digits, . _ or -, no spaces" placeholder="e.g. wkamau"></label>
   <div class="grid g2"><label>First name <input name="first" required></label><label>Second name <input name="second" required></label></div>
   <div class="grid g2"><label>Payroll number <input name="payroll"></label><label>E-mail <input name="email" type="email" placeholder="for password reset links"></label></div>
-  <label>Role <select name="role">{% for r in roles %}<option {% if r=='controller' %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
-  <small>admin: manages users and bars (of their restaurant, or all restaurants if no restaurant); controller: uploads, items and recipes; viewer: read only</small>
-  {% if main %}<label>Restaurant <select name="rest">{% for r in rest_opts %}<option>{{ r }}</option>{% endfor %}</select></label>{% endif %}
-  <label>Bars (controllers and viewers) <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+  <label>Role {{ role_select('controller') }}</label>
+  {% if main %}<label data-unitfield>Unit <select name="rest">{% for r in rest_opts if not r.startswith('(') %}<option>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+  <label data-barsfield>Outlets (this role sees only the outlets chosen here) <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}">{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+  <small class="muted" data-hofield>Head office (TCS) roles belong to no unit: they see every unit and every outlet.</small>
   {% if mail_ready %}<label class="inline"><input type="checkbox" name="invite" value="1" onchange="this.form.p.required=!this.checked; this.form.p.disabled=this.checked"> E-mail the user a link to choose their own password (no temporary password needed)</label>{% endif %}
   <label>Temporary password (8+ characters) – the user changes it at first login <input type="password" name="p" required minlength="8" autocomplete="new-password"></label>
   <button class="primary">Add user</button>
@@ -37,13 +42,23 @@
   <form method="post" class="form" style="margin-top:8px"><input type="hidden" name="action" value="change"><input type="hidden" name="username" value="{{ cur.username }}">
     <div class="grid g2"><label>First name <input name="first" value="{{ cur.first_name or '' }}"></label><label>Second name <input name="second" value="{{ cur.second_name or '' }}"></label></div>
     <div class="grid g2"><label>Payroll number <input name="payroll" value="{{ cur.payroll_no or '' }}"></label><label>E-mail <input name="email" type="email" value="{{ cur.email or '' }}"></label></div>
-    <label>Role <select name="role">{% for r in roles %}<option {% if r==cur.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>
-    {% if main %}<label>Restaurant <select name="rest">{% for r in rest_opts %}<option {% if r==(cur.restaurant or '') or (not cur.restaurant and r.startswith('(none')) %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>{% endif %}
-    <label>Bars <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}" {% if b.bar_key in cur_bars %}selected{% endif %}>{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
+    {% if cur.locked %}<div class="note warn">{{ cur.username }} has the role <b>{{ role_names.get(cur.role, cur.role) }}</b>, which can do more than your own role: only head office can change this user.</div>{% endif %}
+    <label>Role {{ role_select(cur.role) }}</label>
+    {% if main %}<label data-unitfield>Unit <select name="rest">{% for r in rest_opts if not r.startswith('(') %}<option {% if r==(cur.restaurant or '') %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></label>{% endif %}
+    <label data-barsfield>Outlets (roles that do not see all outlets of the unit) <select name="bars" multiple size="5">{% for b in allb.itertuples() %}<option value="{{ b.bar_key }}" {% if b.bar_key in cur_bars %}selected{% endif %}>{{ b.name }} ({{ b.restaurant }})</option>{% endfor %}</select></label>
     <label>Status <select name="status"><option {% if cur.active %}selected{% endif %}>active</option><option {% if not cur.active %}selected{% endif %}>inactive</option></select></label>
     <label>New password (leave blank to keep) <input type="password" name="p" autocomplete="new-password"></label>
-    <button class="primary">Apply</button>
+    <button class="primary" {% if cur.locked %}disabled{% endif %}>Apply</button>
   </form>
   {% else %}<p class="muted">No other users yet.</p>{% endif %}
 </div></div>
+<script>
+document.querySelectorAll('select[data-rolepick]').forEach(function(sel){
+  function show(){ var o=sel.options[sel.selectedIndex], f=sel.form, ho=o.getAttribute('data-scope')==='head_office', all=o.getAttribute('data-all')==='1';
+    f.querySelectorAll('[data-unitfield]').forEach(function(e){ e.hidden=ho; });
+    f.querySelectorAll('[data-barsfield]').forEach(function(e){ e.hidden=ho||all; });
+    f.querySelectorAll('[data-hofield]').forEach(function(e){ e.hidden=!ho; }); }
+  sel.addEventListener('change', show); show();
+});
+</script>
 {% endblock %}
